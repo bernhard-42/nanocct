@@ -1,6 +1,6 @@
 # Changelog
 
-## v8.0.2.1 (unreleased)
+## v8.0.2.1 (2026-11-30)
 
 **New features:**
 
