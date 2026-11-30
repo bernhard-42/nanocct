@@ -18,6 +18,13 @@ _MENTIONS = (re.compile(r"(?:OCCT|Open CASCADE Technology)\s+(\d+\.\d+\.\d+)(?![
              re.compile(r"\bocct-(\d+\.\d+\.\d+)(?![.\d])"))
 
 
+def test_the_package_version_is_pyprojects():
+    """nanocct.__version__ is pyproject.toml's version: the generator writes it into nanocct/__init__.py as a literal (the
+    staged tree the tests import has no dist-info), so a version bump without `make generate` fails here."""
+    import nanocct
+    assert nanocct.__version__ == PYPROJECT["project"]["version"]
+
+
 def pinned_occt() -> str:
     """The version TAG in deps/fetch-occt-src.sh names: V8_0_2 -> "8.0.2"."""
     text = (ROOT / "deps" / "fetch-occt-src.sh").read_text()

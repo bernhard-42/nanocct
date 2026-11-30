@@ -28,6 +28,12 @@ ROOT = Path(__file__).resolve().parent.parent
 COMPONENTS = ROOT / "licenses" / "components.toml"
 
 
+def pyproject() -> dict:
+    """pyproject.toml, the one place nanocct's version is set: the wheel's metadata and nanocct.__version__ (written into
+    the generated nanocct/__init__.py by the generator) both read it here."""
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+
 def wheel_platform(platform_tag: str) -> str:
     """The platform of a wheel tag, as licenses/components.toml names it."""
     if platform_tag.startswith("macosx_"):
@@ -91,10 +97,10 @@ def main() -> int:
         print(f"wheel: no staged package in {package} -- run make compile and make stubs first", file=sys.stderr)
         return 1
 
-    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    project = pyproject["project"]
+    settings = pyproject()
+    project = settings["project"]
     name, version = project["name"], project["version"]
-    py_api = pyproject["tool"]["scikit-build"]["wheel"]["py-api"]               # "cp312": the stable ABI floor
+    py_api = settings["tool"]["scikit-build"]["wheel"]["py-api"]                # "cp312": the stable ABI floor
     tag = f"{py_api}-abi3-{platform_tag}"
     licenses = _license_files(project["license-files"])
 

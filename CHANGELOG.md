@@ -4,6 +4,7 @@
 
 **New features:**
 
+- `nanocct.__version__`, the version of the installed nanocct (`importlib.metadata.version("nanocct")` gives the same)
 - Members that read a text stream also take a binary file-like object, as `json.load` does: `BRepTools.Read_s(shape, io.BytesIO(data), BRep_Builder())` or a file opened `"rb"`. The bytes reach OCCT as they are; text file-like objects work as before, and the writers keep returning `str`
 
 **Fixes:**

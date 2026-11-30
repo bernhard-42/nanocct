@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .binders import BINDERS, instance_args
 from .emit import Emitter, emit_toolkit_module, write_package_shims
+from .wheel import pyproject
 from .occt import copy_private_headers, load_tree
 from .ncollection import template_docs
 from .parse import EXTRA_LINKS, INCLUDE_PACKAGES, PLATFORM_PACKAGES, clang_args, configure_libclang, include_prelude, parse_package, py_path
@@ -757,6 +758,10 @@ def main(argv: list[str]) -> int:
         "# access. This is the one place that mechanism earns its keep -- a submodule that genuinely exists, resolved\n"
         "# lazily in a single file, rather than the per-shim fallback that used to paper over a stale star import.\n"
         "import importlib as _importlib\n"
+        "\n"
+        "# The version of this build, from pyproject.toml (generator/wheel.py pyproject(), as the wheel's metadata): a literal,\n"
+        "# because the staged tree the tests and stubs import has no dist-info that importlib.metadata could read.\n"
+        f'__version__ = "{pyproject()["project"]["version"]}"\n'
         "\n"
         "_PACKAGES = frozenset((\n"
         + "".join(f'    "{pk}",\n' for pk in sorted(generated_packages)) +

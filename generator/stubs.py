@@ -492,6 +492,7 @@ def main() -> int:
     (SRC / "__init__.pyi").write_text(
         '"""nanocct: nanobind (stable ABI) Python bindings for Open CASCADE Technology, 1:1 with the OCCT API."""\n'
         + "".join(f"import nanocct.{p} as {p}\n" for p in pkgs)
+        + "\n__version__: str\n"                  # set in nanocct/__init__.py from pyproject.toml
         + "\n__all__ = [\n" + "".join(f'    "{p}",\n' for p in pkgs) + "]\n")
     print(f"stub src/nanocct/__init__.pyi ({len(pkgs)} packages)", file=sys.stderr)
     # NCollection: generic container classes + instantiations as their subclasses
