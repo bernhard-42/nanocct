@@ -235,20 +235,17 @@ jobs:
         run: make test PY_VERSION=3.12
 
       # The third-party suites of nanocct-tests (OCCT's GTests in Python, build123d at a pinned commit) against the wheel
-      # just built: it goes into their wheels/ (else PyPI's release would be tested). The dual-binding packages they
-      # install from local checkouts (ocp-tessellate, ocp-viewer-core; not released yet) are cloned as DUAL_DIR.
-      # All at the head of main; the log names the commits. Before the wheel cache, like the tests above.
+      # just built: it goes into their wheels/ (else PyPI's release would be tested). nanocct-tests at the head of its
+      # main, the log names the commit; the packages it installs from PyPI are listed by its `make env`. Before the
+      # wheel cache, like the tests above.
       - name: make tests (nanocct-tests)
         run: |
           third="$(cd .. && pwd)/third-party"
           git clone --depth 1 https://github.com/bernhard-42/nanocct-tests.git "$third/nanocct-tests"
-          for repo in ocp-tessellate ocp-viewer-core; do
-            git clone --depth 1 "https://github.com/bernhard-42/$repo.git" "$third/dual/$repo"
-          done
-          for dir in "$third/nanocct-tests" "$third"/dual/*; do echo "$(basename "$dir") $(git -C "$dir" rev-parse HEAD)"; done
+          echo "nanocct-tests $(git -C "$third/nanocct-tests" rev-parse HEAD)"
           mkdir -p "$third/nanocct-tests/wheels"
           cp dist/nanocct-*.whl "$third/nanocct-tests/wheels/"
-          make -C "$third/nanocct-tests" tests DUAL_DIR="$third/dual"
+          make -C "$third/nanocct-tests" tests
 
       # No compact unwind entry of the x86_64 wheel may read a function's frame size from the wrong bytes: a C++ exception
       # unwinding through it would crash the process (deps/build-occt-macos.sh, tools/check_compact_unwind.py). Before
