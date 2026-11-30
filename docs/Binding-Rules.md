@@ -2140,6 +2140,7 @@ How arguments go in and results come out (the user-facing summary is 3.2).
 - **Python**
 
     - A **text file-like object** (`typing.TextIO`: `io.StringIO`, an open file; anything with `read()`), read completely into a `std::stringstream` for the call.
+    - **Or a binary one** (`typing.BinaryIO`: `io.BytesIO`, a file opened `"rb"`), as `json.load` reads both: a `read()` that returns `bytes` gives the text's encoding, which reaches OCCT as it is -- no decode and encode on the way, Windows line endings included -- and the object moves on by bytes. The writers stay text (R-STREAM-OUT): OCCT documents `BRepTools::Write` as "an ASCII format". A binary reader (a binary package's parameter) still takes only a binary object.
     - **It moves on by what OCCT read**, as the C++ stream does: two `GeomTools.GetReal_s(stream)` read two tokens, `BRepTools.Read_s` leaves it after the shape, a const stream (`InitFromJson`) leaves it where it was. The caster only peeks -- it puts a seekable object back after reading it, so an overload that is then not taken leaves it as it was -- and after the call the object moves on by the bytes the C++ stream consumed (its buffer's get position, which is there whatever state flags OCCT set): a binary object by `seek`, a text object by `seek(start)` and `read(n)` with the characters of the consumed UTF-8 bytes, because a text file's `seek` takes only `tell()`'s cookies. An exception leaves the object where it was; an object that cannot seek (a pipe) stays read to its end.
     - The C++ stream state stays in the call: a Python file-like object has no `fail()` or `width()`, and the binding's stream ends with the call.
 
@@ -2159,6 +2160,9 @@ How arguments go in and results come out (the user-facing summary is 3.2).
     box = BRepPrimAPI_MakeBox(1.0, 2.0, 3.0).Shape()
     shape = TopoDS_Shape()
     BRepTools.Read_s(shape, io.StringIO(BRepTools.Write_s(box)), BRep_Builder())   # a text file-like object
+    assert shape.ShapeType() == box.ShapeType()
+    shape = TopoDS_Shape()
+    BRepTools.Read_s(shape, io.BytesIO(BRepTools.Write_s(box).encode()), BRep_Builder())   # or a binary one
     assert shape.ShapeType() == box.ShapeType()
 
     point = gp_Pnt()

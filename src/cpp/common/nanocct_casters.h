@@ -85,7 +85,7 @@ inline void nanocct_stream_rewind(const nanocct::StreamSource &from) {
 }
 
 template <> struct type_caster<nanocct::TextInput> {
-    NB_TYPE_CASTER(nanocct::TextInput, const_name("typing.TextIO"))
+    NB_TYPE_CASTER(nanocct::TextInput, const_name("typing.TextIO | typing.BinaryIO"))
 
     bool from_python(handle src, uint32_t, cleanup_list *) noexcept {
         if (!hasattr(src, "read"))
@@ -94,6 +94,13 @@ template <> struct type_caster<nanocct::TextInput> {
             nanocct::StreamSource from = nanocct_stream_source(src);
             object text = src.attr("read")();
             nanocct_stream_rewind(from);                // a peek: the call moves it on by what it reads (nanocct::advance)
+            if (PyBytes_Check(text.ptr())) {            // a binary file-like object: its bytes are the text, as they are
+                bytes data = borrow<bytes>(text);
+                value.text.assign(data.c_str(), data.size());
+                value.from = from;
+                value.binary = true;
+                return true;
+            }
             if (!str_check(text.ptr()))
                 return false;
             bytes data = borrow<bytes>(text.attr("encode")("utf-8", "surrogateescape"));   // the inverse of nanocct_stream_text

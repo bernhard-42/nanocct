@@ -1165,7 +1165,7 @@ Out[10]: "precision_hint: the precision the stream this binding writes into star
 
 ### Reading from memory
 
-A stream parameter takes a text file-like object, so text in memory is wrapped in `io.StringIO`. A plain `str` in its place is taken as a file name: it selects the file-path overload, which finds no such file and returns `False`.
+A stream parameter takes a text file-like object, so text in memory is wrapped in `io.StringIO`. It also takes a binary one -- `io.BytesIO(data)`, a file opened `"rb"` -- whose bytes reach OCCT as they are, as `json.load` reads both. A plain `str` in its place is taken as a file name: it selects the file-path overload, which finds no such file and returns `False`.
 
 ```python
 In [11]: import io

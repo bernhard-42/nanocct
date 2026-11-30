@@ -2,6 +2,10 @@
 
 ## v8.0.2.1 (unreleased)
 
+**New features:**
+
+- Members that read a text stream also take a binary file-like object, as `json.load` does: `BRepTools.Read_s(shape, io.BytesIO(data), BRep_Builder())` or a file opened `"rb"`. The bytes reach OCCT as they are; text file-like objects work as before, and the writers keep returning `str`
+
 **Fixes:**
 
 - `BOPTools_BoxPairSelector.Pairs()` and `BVH_ObjectSet__float__3.Objects()` raised `TypeError` on every call: the containers they return were not bound. They return `NCollection_LinearVector[BOPTools_BoxPairSelector.PairIDs]` and `NCollection_DynamicArray[BVH_Object__float__3]` now, and the iterator types of `BRepGraph_RefsWiresOfCoEdge` and `BRepGraph_RefsEdgesOfVertex` are bound (R-UNBOUND-TYPE)

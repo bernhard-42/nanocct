@@ -161,6 +161,31 @@ def test_a_file_like_moves_on_by_what_occt_read(tmp_path):
     assert GeomTools.GeomTools.GetReal_s(pipe) == 4.5 and pipe.text == ""
 
 
+def test_a_text_reader_takes_a_binary_file_like(tmp_path):
+    """R-STREAM-IN: a text stream parameter also takes a binary file-like object (io.BytesIO, a file opened "rb"), as
+    json.load reads both: its bytes reach OCCT as they are, with no decode and encode on the way. It moves on by the bytes
+    OCCT read, as a binary stream does; a binary reader (BinTools) still refuses a text object."""
+    e = _edge()
+    data = BRepTools.BRepTools.Write_s(e).encode()
+    back = TopoDS.TopoDS_Shape()
+    BRepTools.BRepTools.Read_s(back, io.BytesIO(data), BRep.BRep_Builder())
+    assert back.ShapeType() == TopAbs.TopAbs_ShapeEnum.TopAbs_EDGE
+    path = tmp_path / "e.brep"
+    path.write_bytes(data)
+    with open(path, "rb") as f:
+        back = TopoDS.TopoDS_Shape()
+        BRepTools.BRepTools.Read_s(back, f, BRep.BRep_Builder())
+    assert back.ShapeType() == TopAbs.TopAbs_ShapeEnum.TopAbs_EDGE
+    crlf = TopoDS.TopoDS_Shape()                                         # Windows line endings reach OCCT as they are
+    BRepTools.BRepTools.Read_s(crlf, io.BytesIO(data.replace(b"\n", b"\r\n")), BRep.BRep_Builder())
+    assert crlf.ShapeType() == TopAbs.TopAbs_ShapeEnum.TopAbs_EDGE
+    reals = io.BytesIO(b"1.25 7 tail")
+    assert (GeomTools.GeomTools.GetReal_s(reals), GeomTools.GeomTools.GetReal_s(reals)) == (1.25, 7.0)
+    assert reals.read() == b" tail"
+    json = io.BytesIO(b'"gp_Pnt": [1, 2, 3]')
+    assert gp.gp_Pnt().InitFromJson(json, 1) == (True, 20) and json.tell() == 0   # a const stream: not moved
+
+
 def test_binary_stream_is_bytes(tmp_path):
     # the BinTools package carries a binary format (overrides.toml [stream] binary_packages): bytes out, BinaryIO in
     from nanocct import BinTools

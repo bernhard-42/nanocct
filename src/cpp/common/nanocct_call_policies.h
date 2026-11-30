@@ -16,9 +16,10 @@ inline nb::bytes nanocct_stream_bytes(const std::ostringstream &stream) {
 }
 
 // Binding-Rules.md R-STREAM-IN: a std::istream& / std::stringstream parameter (BRepTools::Read, InitFromJson): the text
-// of a Python file-like object (anything with read(): io.StringIO, an open text file). A str is deliberately not accepted
-// -- it would collide with the file-path overloads -- so a non-file-like argument falls through to the next overload.
-// Typed typing.TextIO.
+// of a Python file-like object (anything with read(): io.StringIO, an open text file), or the bytes of a binary one
+// (io.BytesIO, a file opened "rb"), which are the text's encoding and reach OCCT as they are, as json.load reads both.
+// A str is deliberately not accepted -- it would collide with the file-path overloads -- so a non-file-like argument
+// falls through to the next overload. Typed typing.TextIO | typing.BinaryIO.
 // The object is read completely and put back where it was (a peek: an overload that is then not taken leaves it as it
 // was); after the call it moves on by what OCCT read from the stream, as a C++ caller's stream does (advance, below).
 // An object that cannot seek (a pipe) stays read to its end.
@@ -30,6 +31,7 @@ struct StreamSource {
 struct TextInput {
     std::string text;
     StreamSource from;
+    bool binary = false;   // read() returned bytes: the object moves on by bytes, not characters (advance)
 };
 // The binary counterpart (BinTools::Read): a binary file-like object (io.BytesIO, a file opened "rb"), whose read()
 // returns bytes. Typed typing.BinaryIO. A text file-like object falls through (read() returns str).
@@ -49,6 +51,10 @@ inline void advance(const TextInput &in, std::stringstream &stream) {
     if (!in.from.source.is_valid())
         return;
     const std::streamoff n = consumed(stream, in.text.size());
+    if (in.binary) {                              // a binary object: by the bytes, as BinaryInput's below
+        in.from.source.attr("seek")(nb::cast<long long>(in.from.start) + static_cast<long long>(n));
+        return;
+    }
     in.from.source.attr("seek")(in.from.start);
     PyObject *prefix = PyUnicode_DecodeUTF8(in.text.data(), static_cast<Py_ssize_t>(n), "surrogateescape");
     if (prefix == nullptr)
