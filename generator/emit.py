@@ -242,8 +242,11 @@ class Emitter:
         for m in members:
             if m.skip_reason is not None:
                 continue
-            names = [p.class_name for p in m.params if not p.omitted and p.bytes_of == "" and p.seq_of == ""] + [getattr(m, "result_class_name", "")]
-            keys = [p.instance_key for p in m.params if not p.omitted and p.bytes_of == "" and p.seq_of == ""] + [getattr(m, "result_instance_key", "")]
+            judged = [p for p in m.params if not p.omitted and p.bytes_of == "" and p.seq_of == ""]
+            # the types a std template holds count as the parameter's or result's own (parse._std_elements)
+            elements = [e for p in judged for e in p.std_elements] + list(getattr(m, "result_std_elements", ()))
+            names = [p.class_name for p in judged] + [getattr(m, "result_class_name", "")] + [name for name, _ in elements]
+            keys = [p.instance_key for p in judged] + [getattr(m, "result_instance_key", "")] + [key for _, key in elements]
             found = next(((n, w) for n in names if (w := self._unbound_reason(n)) is not None), None) \
                 or next(((k, w) for k in keys if (w := self._unbound_instance_reason(k)) is not None), None)
             if found is not None:
@@ -262,8 +265,10 @@ class Emitter:
         or skipped it, and for a nested class other than a kind's Iterator (DynamicArray<T>::DynamicIterator)."""
         if key == "":
             return None
-        base, _, nested = key.rpartition(">::") if ">::" in key else (key, "", "")
-        base = base + ">" if nested != "" else base
+        # a nested class only when the key *ends* in >::Name: the element type may itself be a nested class of an
+        # instantiation (NCollection_LinearVector<BOPTools_PairSelector<3>::PairIDs>), whose >:: is not the kind's
+        nested_class = re.match(r"^(.*>)::(\w+)$", key)
+        base, nested = (nested_class.group(1), nested_class.group(2)) if nested_class is not None else (key, "")
         entry = self.templates.get(base)
         if entry is None:
             return "is not bound (no binder instantiation)"

@@ -1,5 +1,12 @@
 # Changelog
 
+## v8.0.2.1 (unreleased)
+
+**Fixes:**
+
+- `BOPTools_BoxPairSelector.Pairs()` and `BVH_ObjectSet__float__3.Objects()` raised `TypeError` on every call: the containers they return were not bound. They return `NCollection_LinearVector[BOPTools_BoxPairSelector.PairIDs]` and `NCollection_DynamicArray[BVH_Object__float__3]` now, and the iterator types of `BRepGraph_RefsWiresOfCoEdge` and `BRepGraph_RefsEdgesOfVertex` are bound (R-UNBOUND-TYPE)
+- Members that could never be called are no longer bound: `Aspect_VKeySet.Mutex()` and `BRepGraphInc_Storage.CurrentShapesMutex()` (they return a `std::shared_mutex`, R-UNSUPPORTED), `Graphic3d_Layer.ArrayOfStructures()` and `Standard_ErrorHandler.Error()` (a `std::array` and a `std::variant` of types without a Python type, R-UNBOUND-TYPE). They raised `TypeError`, or returned `None` at best
+
 ## v8.0.2.0 (2026-11-25)
 
 Built against OCCT 8.0.2, OCCT's second maintenance release of the 8.0 series, with fixes in fillets, lofts and pipes, Booleans, trimmed periodic geometry, meshing, hidden-line removal, BREP reading and STEP exchange ([release notes](https://github.com/Open-Cascade-SAS/OCCT/releases/tag/V8_0_2))

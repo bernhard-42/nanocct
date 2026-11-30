@@ -118,16 +118,73 @@ def test_every_stub_member_exists_at_runtime():
     assert lies == [], f"{len(lies)} stub members the runtime does not have:\n" + "\n".join(lies[:60])
 
 
+# Bound members whose stub signature names a type by a quoted C++ spelling: a type no binding registers, so the member
+# raises "Unable to convert function return value" (or rejects every argument) on each call. R-UNBOUND-TYPE and
+# R-UNSUPPORTED exist to leave such members unbound; one that reaches a stub slipped past them. Each one left is listed
+# here with the reason it stays, keyed by module and qualified name; an unlisted one fails everywhere, a listed one that
+# is gone fails on macOS, where the list is exact.
+QUOTED_TYPES: dict[str, str] = {
+    "nanocct.NCollection.NCollection_DefaultHasher__wchar_t.__call__": "wchar_t, no caster",
+}
+
+
+def _quoted_type_members(pkg: Path) -> dict[str, list[str]]:
+    """Every function and annotated attribute of the stubs under `pkg` whose annotation contains a string, by
+    `module.Qualified.name`, with its `nanocct/<stub>.pyi:<line>` locations (overloads give several). Only the type of
+    an `Annotated[T, ...]` is read: its metadata holds strings that are not types (nanobind's `order='C'`)."""
+    import ast
+
+    def has_quoted(node: ast.AST | None) -> bool:
+        if node is None:
+            return False
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "Annotated":
+            args = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+            return has_quoted(args[0])
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, str)
+        return any(has_quoted(child) for child in ast.iter_child_nodes(node))
+
+    found: dict[str, list[str]] = {}
+    for stub in sorted(pkg.rglob("*.pyi")):
+        module = ".".join(stub.relative_to(pkg.parent).with_suffix("").parts).removesuffix(".__init__")
+        where = stub.relative_to(pkg.parent).as_posix()
+
+        def visit(body: list[ast.stmt], prefix: str) -> None:
+            for node in body:
+                if isinstance(node, ast.ClassDef):
+                    visit(node.body, f"{prefix}{node.name}.")
+                elif isinstance(node, ast.FunctionDef):
+                    args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+                    if any(has_quoted(a.annotation) for a in args) or has_quoted(node.returns):
+                        found.setdefault(f"{module}.{prefix}{node.name}", []).append(f"{where}:{node.lineno}")
+                elif isinstance(node, ast.AnnAssign) and has_quoted(node.annotation):
+                    found.setdefault(f"{module}.{prefix}{ast.unparse(node.target)}", []).append(f"{where}:{node.lineno}")
+
+        visit(ast.parse(stub.read_text(encoding="utf-8")).body, "")
+    return found
+
+
+def test_quoted_types_are_listed():
+    """A quoted C++ type in a stub is a member no call can use: QUOTED_TYPES must name every one, with its reason."""
+    import nanocct
+    found = _quoted_type_members(Path(nanocct.__file__).parent)
+    unlisted = sorted(f"{name} ({', '.join(where)})" for name, where in found.items() if name not in QUOTED_TYPES)
+    assert unlisted == [], f"{len(unlisted)} stub members with a quoted C++ type, not in QUOTED_TYPES:\n" + "\n".join(unlisted)
+    if sys.platform == "darwin":
+        gone = sorted(name for name in QUOTED_TYPES if name not in found)
+        assert gone == [], f"listed in QUOTED_TYPES, no longer in the stubs -- remove them: {gone}"
+
+
 # mypy's errors in the shipped stubs, per error code. Every one left is the C++ shape of OCCT that
 # Python typing cannot express -- [override] is C++ name hiding, [misc] operator pairs such as `*=`/`*` with different
 # operand sets, [overload-cannot-match]/[overload-overlap] overloads Python cannot tell apart (reachable int widths, a
-# handle and a pointer to the same class), [valid-type]/[name-defined] the quoted C++ names of template instantiations
-# that R-UNBOUND-TYPE does not judge. A real bug showed up as a new code ([assignment]: R-PTR-NULL; [name-defined]: the
-# unqualified enum defaults) or as a growing count ([overload-cannot-match]: base-before-derived, R-OVERLOAD-ORDER), so
-# every other code must stay at zero and these must not grow. Measured on macOS with mypy 2.3.1 (uv.lock); a mypy
-# upgrade may move them.
-STUB_ERROR_PINS = {"override": 674, "valid-type": 10, "misc": 33, "name-defined": 20, "overload-cannot-match": 15,
-                   "overload-overlap": 6}
+# handle and a pointer to the same class). A real bug showed up as a new code ([assignment]: R-PTR-NULL; [name-defined]:
+# the unqualified enum defaults) or as a growing count ([overload-cannot-match]: base-before-derived, R-OVERLOAD-ORDER),
+# so every other code must stay at zero and these must not grow. [valid-type]/[name-defined], mypy's reading of a quoted
+# C++ type, are not counted: they are accepted on the stub lines of the QUOTED_TYPES members only. Measured on macOS
+# with mypy 2.3.1 (uv.lock); a mypy upgrade may move them.
+STUB_ERROR_PINS = {"override": 674, "misc": 33, "overload-cannot-match": 15, "overload-overlap": 6}
+QUOTED_TYPE_CODES = ("valid-type", "name-defined")
 
 
 def test_stub_errors_do_not_grow(tmp_path):
@@ -152,6 +209,9 @@ def test_stub_errors_do_not_grow(tmp_path):
                           cwd=tmp_path, capture_output=True, text=True)
     errors = [line for line in proc.stdout.splitlines() if ": error: " in line]
     assert len(errors) > 0 or proc.returncode == 0, proc.stdout + proc.stderr    # a mypy crash is not a clean run
+    listed = {where for name, wheres in _quoted_type_members(pkg).items() if name in QUOTED_TYPES for where in wheres}
+    errors = [line for line in errors if not (line.endswith(tuple(f"[{c}]" for c in QUOTED_TYPE_CODES))   # mypy writes
+                                              and ":".join(line.split(":")[:2]).replace("\\", "/") in listed)]  # \ on Windows
     counts = Counter(m.group(1) if (m := re.search(r"\[([a-z-]+)\]$", line)) is not None else "?" for line in errors)
     grown = sorted(code for code, n in counts.items() if n > STUB_ERROR_PINS.get(code, 0))
     assert grown == [], "mypy errors grew in the stubs:\n" + "\n".join(

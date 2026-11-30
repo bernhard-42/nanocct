@@ -175,8 +175,10 @@ def _element_spec(arg: str, known: dict[str, str], templates: dict[str, dict]) -
     inst = templates.get(arg)                    # template instantiations first: their Python name is the alias
     if inst is not None and not inst.get("skipped", False):
         return (f"nanocct.{inst['package']}", inst["name"])
-    if arg in known and "<" not in arg:
-        return (f"nanocct.{known[arg]}", py_path(arg, known[arg], _paths))     # dotted for nested classes / namespaces
+    # dotted for nested classes / namespaces; a name with <...> only with its recorded path: a class nested in an
+    # instantiation (BOPTools_PairSelector<3>::PairIDs -> BOPTools_BoxPairSelector.PairIDs), which py_path cannot spell
+    if arg in known and ("<" not in arg or arg in _paths):
+        return (f"nanocct.{known[arg]}", py_path(arg, known[arg], _paths))
     return None
 
 

@@ -50,6 +50,7 @@ class Param:
     cstr_none: bool = False # R-CSTR-NULL: a const char* parameter with a null default: `str | None = None` (nanocct::OptionalCString caster)
     ptr_none: bool = False  # R-PTR-NULL: a class pointer parameter takes None (nb::arg(...).none()), `= None` with a null default
     instance_key: str = ""     # R-UNBOUND-TYPE: the NCollection binder instantiation behind the type (parse._binder_key), "" if none
+    std_elements: tuple[tuple[str, str], ...] = ()   # R-UNBOUND-TYPE: (class name, binder key) of each type a std template holds (parse._std_elements)
     class_ancestors: tuple[str, ...] = ()   # R-OVERLOAD-ORDER: every base of class_name, spelled like class_name (parse._class_ancestors)
     kept: bool = False      # R-CTOR-KEEP / R-METHOD-KEEP: a parameter the object can keep the address of: keep_alive / keep_slot
     kept_view: bool = False # R-COPY: kept because the object may hold pointers copied out of it (a copy, TDF_ChildIterator(label)):
@@ -94,6 +95,7 @@ class Method:
     result_class_name: str = ""       # canonical class/enum behind the result ("" for void, scalars, strings), see parse._class_behind
     result_is_handle: bool = False    # the result is a handle<T> (R-HANDLE), whose caster hands back the same Python object anyway (R-CAST)
     result_instance_key: str = ""     # R-UNBOUND-TYPE: the NCollection binder instantiation behind the result (parse._binder_key)
+    result_std_elements: tuple[tuple[str, str], ...] = ()   # R-UNBOUND-TYPE: the types a std template result holds (parse._std_elements)
     is_deprecated: bool = False       # Standard_DEPRECATED: bound, the message leads the docstring
     suffix: str = ""                  # R-COLLISION: "__float__float" appended to the Python name when overloads collide after out-param removal
     via_using: str = ""               # R-USING: the base class whose member a `using Base::name;` re-exports on this class
@@ -231,6 +233,7 @@ class Function:
     result_class_name: str = ""       # canonical class/enum behind the result, as for methods (R-UNBOUND-TYPE)
     result_is_handle: bool = False    # as for methods
     result_instance_key: str = ""     # as for methods
+    result_std_elements: tuple[tuple[str, str], ...] = ()   # as for methods
     result_mi_ref: bool = False       # R-MI-REF: as for methods
     result_view: bool = False         # R-RESULT-KEEP, R-OWNER: as for methods
     result_keeps: tuple[int, ...] = ()

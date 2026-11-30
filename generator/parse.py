@@ -99,6 +99,10 @@ _UNSUPPORTED_STD_RE = re.compile(r"std::(__\w+::)?(locale|thread|mutex|atomic|ty
 _STD_TEMPLATES_OK = {"shared_ptr", "unique_ptr", "vector", "map", "unordered_map", "set", "unordered_set", "pair",
                      "optional", "function", "tuple", "array", "variant", "list", "basic_string", "basic_string_view",
                      "bitset"}   # R-BITSET: set[int] of the set bits' indices (its size is a non-type argument, kind INVALID)
+# R-UNSUPPORTED: the standard-library classes that are not templates and still have a caster -- std::monostate
+# (nanobind/stl/variant.h) and std::nullopt_t (nanobind/stl/optional.h), both included from nanocct_common.h. They occur
+# only as alternatives inside std::variant / std::optional; every other non-template std class is unsupported.
+_STD_NONTEMPLATE_CASTERS = {"monostate", "nullopt_t"}
 
 
 def _resource_dir() -> str | None:
@@ -358,6 +362,35 @@ def _class_behind(t: cindex.Type) -> str:
     if parent is not None and parent.kind == K.NAMESPACE and (parent.spelling == "std" or parent.spelling.startswith("__")):
         return ""
     return _canonical_args(canon).replace("const ", "")
+
+
+# Binding-Rules.md R-UNBOUND-TYPE
+def _std_elements(t: cindex.Type) -> tuple[tuple[str, str], ...]:
+    """The types a standard-library template holds, through const/&/* and recursively through nested std templates, each
+    as (class name, binder key) -- what _class_behind and _binder_key give for it -- so that R-UNBOUND-TYPE judges a
+    container's elements as it judges a plain parameter: nanobind's std casters convert the container, but each element
+    needs its own Python type. Graphic3d_Layer::ArrayOfStructures() returned a std::array of a skipped
+    NCollection_IndexedMap instantiation and Standard_ErrorHandler::Error() a std::variant of Standard_Failure
+    descendants; both raised TypeError (or returned None at best) until 8.0.2.1. () for anything but a std template."""
+    canon = t.get_canonical()
+    while canon.kind in (TK.LVALUEREFERENCE, TK.RVALUEREFERENCE, TK.POINTER):
+        canon = canon.get_pointee().get_canonical()
+    if canon.kind != TK.RECORD or canon.get_num_template_arguments() <= 0 \
+            or re.match(r"^(?:const |volatile )*std::", canon.spelling) is None:
+        return ()
+    found: list[tuple[str, str]] = []
+    for i in range(canon.get_num_template_arguments()):
+        arg = canon.get_template_argument_type(i)
+        if arg.kind == TK.INVALID:                  # a non-type argument: std::array's size, std::bitset's
+            continue
+        nested = _std_elements(arg)
+        if len(nested) > 0:
+            found.extend(nested)
+            continue
+        name, key = _class_behind(arg), _binder_key(arg)
+        if name != "" or key != "":
+            found.append((name, key))
+    return tuple(found)
 
 
 # Binding-Rules.md R-ENUM-ARG (nb::arg(...).noconvert() emitted in emit._args)
@@ -684,6 +717,14 @@ def _unsupported(t: cindex.Type, allow_out: bool) -> str | None:
     base = canon
     while base.kind in (TK.LVALUEREFERENCE, TK.POINTER):
         base = base.get_pointee().get_canonical()
+    if base.kind == TK.RECORD and base.get_num_template_arguments() <= 0:
+        # R-UNSUPPORTED: a standard-library class that is not a template has no caster (only _STD_NONTEMPLATE_CASTERS
+        # do), so a member taking or returning one cannot be called: Aspect_VKeySet::Mutex() returned std::shared_mutex&
+        # and raised TypeError on every call until 8.0.2.1, where _UNSUPPORTED_STD_RE above only names the ones reported
+        # before. Judged by the canonical spelling, which covers libc++'s std::__1:: and libstdc++'s std::__cxx11:: alike.
+        std_class = re.match(r"^(?:const |volatile )*std::(?:__\w+::)?(\w+)$", base.spelling)
+        if std_class is not None and std_class.group(1) not in _STD_NONTEMPLATE_CASTERS:
+            return f"unsupported std type: std::{std_class.group(1)}"
     if base.kind == TK.RECORD:
         decl = base.get_declaration()
         parent = decl.semantic_parent
@@ -1080,10 +1121,11 @@ def _params(cursor: cindex.Cursor, qualified: str = "", scope: str = "", members
         params.append(Param(name=name, type=_type_spelling(p.type), default="nullptr" if cstr_none else default, is_out=is_out, is_inout=is_out and inout,
                             class_name=_class_behind(p.type), stream=stream, stream_wrapper=wrapper, is_handle=_is_handle(p.type),
                             out_py=_out_py_type(p.type) if is_out else "", cstr_none=cstr_none, ptr_none=ptr_none,
-                            instance_key=_binder_key(p.type), mi_ref=_mi_ref(p.type),
+                            instance_key=_binder_key(p.type), std_elements=_std_elements(p.type), mi_ref=_mi_ref(p.type),
                             binary=binary and stream != StreamKind.NONE, class_ancestors=_class_ancestors(p.type),
                             is_enum=_is_enum(p.type), guarded=_mutable_container(p.type),
                             container=canon.kind in (TK.LVALUEREFERENCE, TK.RVALUEREFERENCE, TK.POINTER) and _container_kind(p.type) != ""))
+        _note_dependent_key(params[-1], "instance_key", p.type)
     if cursor.type.kind == TK.FUNCTIONPROTO and cursor.type.is_function_variadic():
         return params, "variadic"
     return params, None
@@ -1107,6 +1149,8 @@ _template_uses: list[cindex.Type] = []                      # template instantia
 _dependent_bases: list[tuple[str, str, str]] = []           # (derived instantiation, substituted base spelling, header): template bases seen
                                                             # inside a 7c walk (BVH_Box<double, 3> : BVH_BaseBox<double, 3, BVH_Box>), resolved
                                                             # through a probe re-parse (R-TEMPLATE-BASE)
+_dependent_keys: list[tuple[object, str, str]] = []         # R-UNBOUND-TYPE: (Param or Method, "instance_key" or "result_instance_key",
+                                                            # substituted spelling) of a 7c slot whose binder key the probe resolves
 _dependent_uses: list[str] = []                             # substituted spellings of class template instantiations in the member
                                                             # signatures of a 7c walk (NCollection_Vec4<unsigned char>::xyz() ->
                                                             # NCollection_Vec3<unsigned char>): instantiated through the same probe (8.22)
@@ -1341,7 +1385,8 @@ def _method(cursor: cindex.Cursor, cls_name: str, members: set[str]) -> Method |
                is_const=cursor.is_const_method(), is_noexcept=_is_noexcept(cursor), doc=_doc_with_deprecation(cursor),
                is_deprecated=cursor.availability == cindex.AvailabilityKind.DEPRECATED,
                is_operator=name.startswith("operator"), skip_reason=reason, result_class_name=_class_behind(cursor.result_type), result_is_handle=_is_handle(cursor.result_type),
-               result_instance_key=_binder_key(cursor.result_type), result_mi_ref=_mi_ref(cursor.result_type), result_container=_mutable_container(cursor.result_type))
+               result_instance_key=_binder_key(cursor.result_type), result_std_elements=_std_elements(cursor.result_type), result_mi_ref=_mi_ref(cursor.result_type), result_container=_mutable_container(cursor.result_type))
+    _note_dependent_key(m, "result_instance_key", cursor.result_type)
     result_stream = _stream_kind(cursor.result_type)
     returns_stream = result_stream != StreamKind.NONE and any(p.stream == result_stream for p in params)
     if m.skip_reason is None and returns_stream:
@@ -2727,7 +2772,7 @@ def _class(cursor: cindex.Cursor, header: str, package: str, outer: str = "") ->
                               is_noexcept=_is_noexcept(fr), doc=_doc_with_deprecation(fr), header=c.header, is_operator=True,
                               skip_reason=reason, qualified=fr.spelling,
                               defined_in_header=fr.is_definition() or fr.get_definition() is not None or _SUBST.active, mangled=fr.mangled_name,
-                              result_class_name=_class_behind(fr.result_type), result_is_handle=_is_handle(fr.result_type), result_instance_key=_binder_key(fr.result_type), result_mi_ref=_mi_ref(fr.result_type))
+                              result_class_name=_class_behind(fr.result_type), result_is_handle=_is_handle(fr.result_type), result_instance_key=_binder_key(fr.result_type), result_std_elements=_std_elements(fr.result_type), result_mi_ref=_mi_ref(fr.result_type))
                 if fn.skip_reason is None and _is_print_operator(fn.name, params, fr.result_type):
                     fn.result, fn.result_kind, fn.result_class = "void", ResultKind.VALUE, ""     # R-STR
                 elif fn.skip_reason is None:
@@ -2831,24 +2876,42 @@ def _note_dependent_use(t: cindex.Type) -> None:
     libclang reports as a dependent type with no declaration, so _note_instance cannot queue it and the member was bound
     with an unregistered type (`Vec4__unsigned_char().xyz()` raised TypeError: 74 stub lines over four Vec instantiations).
     Its spelling after substitution is recorded instead and instantiated through the R-TEMPLATE-BASE probe typedef."""
+    spelled = _dependent_spelling(t)
+    if spelled is not None and spelled not in _dependent_uses:
+        _dependent_uses.append(spelled)
+
+
+def _note_dependent_key(slot: object, attr: str, t: cindex.Type) -> None:
+    """R-UNBOUND-TYPE: inside a 7c walk a parameter or result whose type is dependent has no binder key (_binder_key needs
+    a RECORD); its substituted spelling is kept so that the probe loop of parse_package writes back the key it resolves."""
+    if _SUBST.active and getattr(slot, attr) == "":
+        spelled = _dependent_spelling(t)
+        if spelled is not None:
+            _dependent_keys.append((slot, attr, spelled))
+
+
+def _dependent_spelling(t: cindex.Type) -> str | None:
+    """The substituted spelling of a class template instantiation a 7c member names through the template's parameters --
+    `NCollection_Vec3<unsigned char>`, a binder instantiation `NCollection_LinearVector<BOPTools_PairSelector<3>::PairIDs>`
+    (BOPTools_PairSelector<3>::Pairs()) or a member typedef `BVH_ObjectSet<float, 3>::BVH_ObjectList` -- for the probe
+    typedef to resolve (R-TEMPLATE-BASE); None for anything else (a std type, the walked instantiation itself). Binder
+    instantiations and member typedefs were left out until 8.0.2.1: never registered, they left Pairs() and
+    BVH_ObjectSet<float, 3>::Objects() bound with a type nanobind cannot convert (R-UNBOUND-TYPE)."""
     spelled = re.sub(r"\s*(const\s*)?[&*]+\s*(const)?\s*$", "", _type_spelling(t)).removeprefix("const ").strip()
-    m = re.match(r"^([\w:]+)<(.*)>$", spelled)
-    while m is not None and m.group(1).split("::")[-1] in _SMART_HANDLES:
+    m = re.match(r"^([\w:]+)<(.*)>(::\w+)?$", spelled)
+    while m is not None and m.group(3) is None and m.group(1).split("::")[-1] in _SMART_HANDLES:
         # handle<BVH_Tree<T, N>> (BVH_PrimitiveSet<T, N>::BVH()): the instantiation inside the handle is what must be bound --
         # skipping the handle left BVH_Tree<double, 2> and BVH_Builder<double, 2> unbound
         spelled = m.group(2).strip()
-        m = re.match(r"^([\w:]+)<(.*)>$", spelled)
-    if m is None or "type-parameter-" in spelled:
-        return
-    name = m.group(1).split("::")[-1]
-    if name in BINDERS or m.group(1).startswith("std::"):
-        return
-    if _SUBST.self_ is not None and (spelled == _SUBST.self_[1] or m.group(1) in (_SUBST.self_[0], _SUBST.self_[2])
-                                     and m.group(2).replace(" ", "") == ",".join(_SUBST.params.values()).replace(" ", "")):
-        return            # the walked instantiation itself, spelled with its arguments: NCollection_AliasedArray<MyAlignSize> inside
+        m = re.match(r"^([\w:]+)<(.*)>(::\w+)?$", spelled)
+    if m is None or "type-parameter-" in spelled or m.group(1).startswith("std::"):
+        return None
+    if m.group(3) is None and _SUBST.self_ is not None and (
+            spelled == _SUBST.self_[1] or m.group(1) in (_SUBST.self_[0], _SUBST.self_[2])
+            and m.group(2).replace(" ", "") == ",".join(_SUBST.params.values()).replace(" ", "")):
+        return None       # the walked instantiation itself, spelled with its arguments: NCollection_AliasedArray<MyAlignSize> inside
                           # NCollection_AliasedArray<> (key "<>", substituted "<16>") would be bound a second time
-    if spelled not in _dependent_uses:
-        _dependent_uses.append(spelled)
+    return spelled
 
 
 def _note_instance(t: cindex.Type) -> None:
@@ -3200,6 +3263,7 @@ def include_prelude(headers: list[str], include_dir: Path, args: list[str]) -> l
 # new one cannot be added without deciding when it is reset.
 _PACKAGE_STATE = (   # filled while parsing one package; emptied by _reset_package_state() before the next
     "_instances_seen", "_owned_instance_args", "_template_bases", "_template_uses", "_dependent_bases", "_dependent_uses",
+    "_dependent_keys",
     "_held_by_class", "_held_open", "_layout_of_type", "_views_open", "_class_layouts", "_kept_view_open", "_fields_open",
     "_instance_layouts", "_instance_owners", "_cycle_open", "_strong_edges_of")
 _PACKAGE_SETTINGS = ("_INCLUDE_DIR",)   # assigned by parse_package for each package
@@ -3367,7 +3431,7 @@ def parse_package(tree: OcctTree, pkg: Package, args: list[str] | None = None, k
                               is_operator=cur.spelling.startswith("operator"), skip_reason=reason,
                               qualified=f"{ns}{cur.spelling}", scope=scope,
                               defined_in_header=cur.is_definition() or cur.get_definition() is not None, mangled=cur.mangled_name,
-                              result_class_name=_class_behind(cur.result_type), result_is_handle=_is_handle(cur.result_type), result_instance_key=_binder_key(cur.result_type), result_mi_ref=_mi_ref(cur.result_type))
+                              result_class_name=_class_behind(cur.result_type), result_is_handle=_is_handle(cur.result_type), result_instance_key=_binder_key(cur.result_type), result_std_elements=_std_elements(cur.result_type), result_mi_ref=_mi_ref(cur.result_type))
                 skip_sig = f"{ns}{cur.spelling}({', '.join(p.type for p in params)})"
                 if fn.skip_reason is None and skip_sig in _SKIP_METHODS:
                     # [skip] methods reaches a free function by its exact signature only: a name alone would take every
@@ -3429,6 +3493,7 @@ def parse_package(tree: OcctTree, pkg: Package, args: list[str] | None = None, k
         # R-TEMPLATE-BASE: template bases of instantiations are spelled only after substitution (BVH_BaseBox<double, 3, BVH_Box>,
         # BVH_BaseTraverse<double>): a probe typedef per spelling in a second parse gives them a libclang Type to instantiate from;
         # what still cannot be instantiated is dropped from the derived class's bases (reported) instead of skipping the class
+        resolved_keys: dict[str, str] = {}             # substituted spelling -> the binder key its probe type has (_dependent_keys)
         for _ in range(4):
             queued = _dependent_bases + [("", u, ir.headers[0]) for u in _dependent_uses]    # "": a use, not a base (8.22)
             todo = [(d, b, h) for d, b, h in queued if b not in seen_uses and not any(c.name == b for c in ir.classes)
@@ -3449,7 +3514,29 @@ def parse_package(tree: OcctTree, pkg: Package, args: list[str] | None = None, k
                 what = f"{derived_names[0]}: base class {b}" if len(derived_names) > 0 else f"used in a signature: {b}"
                 inst = None
                 if cur is not None:
-                    inst = _instantiate_template(tu2, cur.underlying_typedef_type, ir.headers[0], pkg.name, ir.report, what, None)
+                    probe_type = cur.underlying_typedef_type
+                    key = _binder_key(probe_type)
+                    if key != "":
+                        # a binder instantiation (NCollection_LinearVector<BOPTools_PairSelector<3>::PairIDs>), directly or
+                        # through a member typedef (BVH_ObjectSet<float, 3>::BVH_ObjectList): registered like any signature's
+                        _note_instance(probe_type)
+                        resolved_keys[b] = key
+                    elif re.search(r">::\w+$", b) is None:
+                        inst = _instantiate_template(tu2, probe_type, ir.headers[0], pkg.name, ir.report, what, None)
+                    elif probe_type.get_canonical().get_num_template_arguments() > 0:
+                        # a member typedef naming an instantiation of a class template of *this* package
+                        # (LookupParentRefsOf<...>::ResultType -> BRepGraph_ReverseIterator::ParentRef<...>): instantiated
+                        # here, unless it is bound already. Another package's template is that package's to bind: through
+                        # BVH's vector typedefs Bnd reached NCollection_Vec2<double>, which BVH binds as BVH_Vec2d, and
+                        # bound it a second time
+                        resolved = _instance_spelling(probe_type)
+                        declared = probe_type.get_canonical().get_declaration().location.file
+                        if declared is not None and Path(declared.name).name in pkg.headers \
+                                and resolved not in seen_uses and resolved not in (known_elsewhere or set()) \
+                                and not any(c.name == resolved for c in ir.classes):
+                            seen_uses.add(resolved)
+                            inst = _instantiate_template(tu2, probe_type, ir.headers[0], pkg.name, ir.report, what, None)
+                    # else: a member typedef naming a plain class or a scalar (DefsOfParent<...>::ChildDef), judged as usual
                 else:
                     ir.report.append(f"{what}: the probe typedef did not compile")
                 if inst is not None:
@@ -3457,6 +3544,16 @@ def parse_package(tree: OcctTree, pkg: Package, args: list[str] | None = None, k
                         for c in ir.classes:
                             c.bases = [inst.name if x == b else x for x in c.bases]
                     add_class(inst)
+        # R-UNBOUND-TYPE for 7c slots: the binder key the probe resolved, so that the emitter judges the slot by the registry
+        # as any other; a binder spelling no probe could register keeps its spelling, which no registry key equals -- the
+        # member is then reported as unbound instead of bound with a type nanobind cannot convert
+        for slot, attr, spelled in _dependent_keys:
+            if getattr(slot, attr) != "":
+                continue
+            if spelled in resolved_keys:
+                setattr(slot, attr, resolved_keys[spelled])
+            elif re.search(r">::\w+$", spelled) is None and spelled.split("<")[0].split("::")[-1] in BINDERS:
+                setattr(slot, attr, spelled)
         _resolve_held_layout(index, umbrella, args, td)       # R-CTOR-KEEP: layout spelled only after substitution
         _decide_views(ir.report)                                # R-RESULT-KEEP: once every layout is complete
         _decide_cycles()                                        # R-KEPT: once every parameter's kept is
