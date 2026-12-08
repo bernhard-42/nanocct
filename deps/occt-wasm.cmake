@@ -4,13 +4,27 @@
 # CMAKE_PROJECT_INCLUDE runs after every project() call:
 #   1. In each toolkit project (after top-level occt_defs_flags.cmake ran), strip `-fexceptions` from
 #      CMAKE_C_FLAGS / CMAKE_CXX_FLAGS so it does not conflict with Pyodide's `-fwasm-exceptions`
-#      (in Emscripten 5.0.3 `-fexceptions` selects legacy JS exception handling).
+#      (in Emscripten 5.0.3 `-fexceptions` selects legacy JS exception handling), and strip
+#      `OCC_CONVERT_SIGNALS` (Unix signals do not exist on Wasm; its `setjmp()` triggers an LLVM Wasm
+#      `br_table` lowering bug in ShapeCustom_BSplineRestriction.cxx that wasm-opt and V8 reject).
 #   2. Deferred at the end of the top-level OCCT directory, remove `-lpthread` / `-lrt` (PEP 783 forbids
 #      pthreads) from toolkit link lines so Emscripten does not pull in pthread stubs.
 
 if(NOT PROJECT_NAME STREQUAL "OCCT")
   string(REPLACE "-fexceptions" "" CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
   string(REPLACE "-fexceptions" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+  # Unix signals (SIGSEGV/SIGFPE) do not exist on WebAssembly. OCCT's occt_defs_flags.cmake defines
+  # OCC_CONVERT_SIGNALS unconditionally on non-MSVC platforms, turning every OCC_CATCH_SIGNALS into
+  # setjmp() and causing Emscripten's -sSUPPORT_LONGJMP=wasm lowering to emit an invalid br_table
+  # (inconsistent label arity) in ShapeCustom_BSplineRestriction.cxx that both wasm-opt and V8 reject.
+  # Without OCC_CONVERT_SIGNALS, Standard_ErrorHandler::Abort throws normal C++ exceptions (matching MSVC).
+  foreach(_dir "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+    get_directory_property(_defs DIRECTORY "${_dir}" COMPILE_DEFINITIONS)
+    if(_defs)
+      list(REMOVE_ITEM _defs "OCC_CONVERT_SIGNALS")
+      set_property(DIRECTORY "${_dir}" PROPERTY COMPILE_DEFINITIONS "${_defs}")
+    endif()
+  endforeach()
 endif()
 
 if(PROJECT_NAME STREQUAL "OCCT" AND NOT _NANOCCT_OCCT_WASM_DEFERRED)
