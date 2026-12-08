@@ -42,6 +42,8 @@ def wheel_platform(platform_tag: str) -> str:
         return "linux"
     if platform_tag.startswith("win_"):
         return "windows"
+    if platform_tag.startswith("pyemscripten_"):
+        return "emscripten"
     raise ValueError(f"wheel: no platform for the tag {platform_tag!r}")
 
 

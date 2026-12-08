@@ -26,8 +26,8 @@ LICENSES = ROOT / "licenses"
 PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text())
 PACKAGE = Path(nanocct.__file__).parent                              # the installed wheel under `make test`
 TABLE = tomllib.loads(COMPONENTS.read_text())["component"]
-PLATFORMS = ("macos", "linux", "windows")
-PLATFORM = {"darwin": "macos", "linux": "linux", "win32": "windows"}[sys.platform]
+PLATFORMS = ("macos", "linux", "windows", "emscripten")
+PLATFORM = {"darwin": "macos", "linux": "linux", "win32": "windows", "emscripten": "emscripten"}[sys.platform]
 LICENCE_TEXTS = ("OCCT-LGPL-2.1", "OCCT-LGPL-exception", "FreeType-FTL", "RapidJSON", "nanobind-BSD-3-Clause",
                  "robin_map-MIT", "FreeImage-FIPL", "zlib", "libpng", "libjpeg-IJG", "libtiff", "OpenJPEG-BSD-2-Clause",
                  "Imath-Half-BSD-3-Clause", "fontconfig", "libpng-1.6.34", "bzip2", "libuuid",
@@ -74,6 +74,7 @@ def test_each_wheel_names_exactly_its_own_components():
     assert license_expression("linux") == (common + " AND HPND-sell-variant AND LicenseRef-libpng-1.6.34"
                                            " AND bzip2-1.0.6 AND LicenseRef-libuuid")
     assert license_expression("windows") == common + " AND LicenseRef-Microsoft-VC-Runtime"
+    assert license_expression("emscripten") == common
     for platform in PLATFORMS:
         expression = license_expression(platform)
         assert canonicalize_license_expression(expression) == expression
@@ -203,7 +204,7 @@ _BISON_EXCEPTION = ("As a special exception, you may create a larger work that c
 
 def _occt_install() -> Path:
     """The local OCCT install: deps/occt, or deps/occt-manylinux in the Linux container (tests/test_generator.py)."""
-    for prefix in (ROOT / "deps" / "occt", ROOT / "deps" / "occt-manylinux"):
+    for prefix in (ROOT / "deps" / "occt", ROOT / "deps" / "occt-manylinux", ROOT / "deps" / "occt-wasm"):
         if prefix.is_dir():
             return prefix
     return ROOT / "deps" / "occt"

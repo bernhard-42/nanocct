@@ -6,6 +6,7 @@ authors = [{ name = "Bernhard Walter", email = "b_walter@arcor.de" }]
 readme = "Readme.md"
 keywords = ["3d", "brep", "cad", "nanobind", "occt", "opencascade", "python"]
 classifiers = [
+    "Environment :: WebAssembly :: Emscripten",
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
@@ -60,4 +61,10 @@ dev = [
     "pytest>=9.1.1",
     "scikit-build-core>=1.0.3",
     "ty>=0.0.82",
+]
+wasm = [
+    "auditwheel-emscripten>=0.2.0",
+    "ninja>=1.11",
+    "pyodide-build>=0.39.0",
+    "wheel>=0.45",
 ]

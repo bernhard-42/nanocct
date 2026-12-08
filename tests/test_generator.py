@@ -11,6 +11,8 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
+if sys.platform == "emscripten":
+    pytest.skip("libclang and subprocess run on the host, not inside Pyodide Wasm", allow_module_level=True)
 from clang import cindex
 
 from generator import parse
@@ -32,7 +34,7 @@ OCCT_SRC = ROOT / "deps" / "occt-src"
 #   - the headers are <install>/inc on Windows and <install>/include/opencascade elsewhere, which is why the
 #     probe goes through OcctTree.include_dir instead of spelling one of them out.
 def _occt_install() -> Path:
-    for prefix in (ROOT / "deps" / "occt", ROOT / "deps" / "occt-manylinux"):
+    for prefix in (ROOT / "deps" / "occt", ROOT / "deps" / "occt-manylinux", ROOT / "deps" / "occt-wasm"):
         if (OcctTree(src=OCCT_SRC, install=prefix).include_dir / "Standard_Transient.hxx").exists():
             return prefix
     return ROOT / "deps" / "occt"

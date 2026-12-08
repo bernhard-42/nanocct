@@ -13,9 +13,27 @@ import sys
 
 MARK = b"nanobind: leaked"
 
+_RUNNER = (
+    "import gc, sys, pytest\n"
+    "rc = pytest.main(sys.argv[1:])\n"
+    "if sys.platform == 'emscripten':\n"
+    "    # Pyodide's Node.js CLI runner (python_cli_entry.mjs) calls sys.modules.clear() before\n"
+    "    # _Py_FinalizeEx() (pyodide#6234), bypassing CPython's normal module-dict teardown so\n"
+    "    # module<->type cycles stay alive until after nanobind's Py_AtExit leak check. Clearing\n"
+    "    # nanocct module dicts here emulates _PyImport_Cleanup while keeping real leak detection intact.\n"
+    "    for _k, _m in list(sys.modules.items()):\n"
+    "        if _k.startswith('nanocct') and _m is not None:\n"
+    "            _m.__dict__.clear()\n"
+    "    gc.collect()\n"
+    "raise SystemExit(rc)\n"
+)
+
 
 def main(argv: list[str]) -> int:
-    child = subprocess.Popen([sys.executable, "-m", "pytest", *argv], stderr=subprocess.PIPE)
+    python = sys.executable
+    if len(argv) >= 2 and argv[0] == "--python":
+        python, argv = argv[1], argv[2:]
+    child = subprocess.Popen([python, "-c", _RUNNER, *argv], stderr=subprocess.PIPE)
     assert child.stderr is not None
     leaked = False
     for line in child.stderr:                      # passed through as it comes, so a long run still shows its progress

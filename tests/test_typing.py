@@ -26,6 +26,7 @@ def _reported_lines(cmd: list[str], check: Path) -> set[int]:
     return lines
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="mypy and ty run on the host, not inside Pyodide Wasm")
 @pytest.mark.parametrize("check", CHECKS, ids=lambda p: p.stem)
 @pytest.mark.parametrize("checker", ["mypy", "ty"])
 def test_type_checker_reports_exactly_the_marked_lines(checker, check):
@@ -187,6 +188,7 @@ STUB_ERROR_PINS = {"override": 674, "misc": 33, "overload-cannot-match": 15, "ov
 QUOTED_TYPE_CODES = ("valid-type", "name-defined")
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="mypy runs on the host, not inside Pyodide Wasm")
 def test_stub_errors_do_not_grow(tmp_path):
     """A ratchet on mypy over every module of the installed stubs. mypy silences errors inside an installed package, so
     the package's .py/.pyi files are copied out and checked as source. The compiled extension modules (nanocct._TK*,

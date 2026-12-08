@@ -27,7 +27,8 @@ from nanocct.OpenGl import OpenGl_Caps, OpenGl_GraphicDriver
 from nanocct.V3d import V3d_Viewer
 from nanocct.Xw import Xw_Window                                  # generated everywhere; it opens windows on Linux only
 
-REPORT = Path(__file__).parents[1] / "src" / "cpp" / "TKOpenGl" / "report.txt"
+TOOLKIT = "TKOpenGles" if sys.platform == "emscripten" else "TKOpenGl"
+REPORT = Path(__file__).parents[1] / "src" / "cpp" / TOOLKIT / "report.txt"
 
 
 def _quiet_messages() -> list:
@@ -114,20 +115,22 @@ def driver(display):
     return gl_driver(display)
 
 
-@pytest.mark.parametrize("pkg", ["OpenGl", "Textures"])
+@pytest.mark.parametrize("pkg", ["OpenGl"] if sys.platform == "emscripten" else ["OpenGl", "Textures"])
 def test_every_package_imports(pkg):
     assert importlib.import_module(f"nanocct.{pkg}").__name__ == f"nanocct.{pkg}"
 
 
 def test_the_driver_constructs_and_initialises(driver):
     assert type(driver).__name__ == "OpenGl_GraphicDriver"
-    assert driver.InitContext()
+    if sys.platform != "emscripten":                              # headless Pyodide Node.js has no WebGL 2 canvas
+        assert driver.InitContext()
     assert driver.GetSharedContext() is None                      # no context until a window is attached
     caps = driver.Options()
     assert isinstance(caps, OpenGl_Caps)
     assert isinstance(caps.contextDebug, bool)                    # a plain bool field, nanocct_def_field (R-FIELD)
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="headless Pyodide Node.js has no WebGL 2 canvas")
 def test_displaying_a_shape_no_longer_segfaults(driver, display, quiet_messenger):
     """Until TKOpenGl was generated, V3d_Viewer(None) was the only viewer available and anything that builds a
     Graphic3d_Structure -- AIS_InteractiveContext.Display, TPrsStd_AISPresentation.Display -- dereferenced the null
@@ -156,14 +159,20 @@ def test_report_is_the_gl_entry_point_tables():
     This is the one report whose *portable* categories are not identical across platforms either: the entry-point
     tables are OCCT's own, and a CGL build lists different extensions from an EGL one (macOS 768 raw-pointer and
     4 override, Linux 773 and 2). Those two are therefore bounded rather than pinned; everything else is exact."""
-    lines, portable, undefined, counts = report("TKOpenGl")
+    lines, portable, undefined, counts = report(TOOLKIT)
     assert counts["raw-pointer"] + counts["inheritance"] > 1500
-    assert counts["raw-pointer"] >= 768 and counts["inheritance"] == 767
-    assert len(portable) >= 1589
+    if sys.platform == "emscripten":
+        # TKOpenGles (GLES2/WebGL 2) omits desktop-only ARB extension entry points (733 vs 767)
+        assert counts["raw-pointer"] >= 768 and counts["inheritance"] == 733
+        assert len(portable) >= 1550
+        assert sum("of a base, not a method" in line for line in lines) == 721
+    else:
+        assert counts["raw-pointer"] >= 768 and counts["inheritance"] == 767
+        assert len(portable) >= 1589
+        assert sum("of a base, not a method" in line for line in lines) == 755   # the re-exported GL entry points
     assert all("OpenGl_" in line for line in undefined)
     assert sum("NCollection_Vec2<unsigned int>::cwiseAbs" in line for line in lines) == 1
     assert "misc" not in counts
-    assert sum("of a base, not a method" in line for line in lines) == 755   # the re-exported GL entry points
     # the ten GL function tables that derive protected from OpenGl_GlFunctions: the base's members are not bound,
     # but the classes are constructible again since 2026-09-23 (it declares no operator new), which took their
     # "no constructors" line out of the report -- 1 587 lines before
@@ -255,6 +264,7 @@ def _render_in_a_subprocess(width, height, dump_width, dump_height, virtual=Fals
     return result
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="headless Pyodide Node.js has no WebGL 2 canvas")
 def test_a_real_window_renders_the_box():
     """The whole point of the driver: a rendered image, in a native window (real_window). The window is never mapped,
     so nothing appears on screen; ToPixMap still renders."""
@@ -263,6 +273,7 @@ def test_a_real_window_renders_the_box():
     assert len(colours) >= 2                                      # ... and a background
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="headless Pyodide Node.js has no WebGL 2 canvas")
 def test_a_real_window_marked_virtual_renders_offscreen():
     """OCCT's own offscreen route -- the Draw harness's `vinit -virtual` (ViewerTest_ViewerCommands.cxx), described in
     "Offscreen OCCT viewer" (unlimited3d.wordpress.com, 2022-01-30): a real native window that is never mapped, marked

@@ -34,6 +34,7 @@ class OcctTree:
     packages: dict[str, Package] = field(default_factory=dict)
     toolkit_of_header: dict[str, str] = field(default_factory=dict)   # "TDocStd_Document.hxx" -> "TKLCAF"
     private_dir: Path | None = None    # R-PRIVATE-HEADER: private headers the install lacks, copied from `src`
+    target_platform: str | None = None # cross-compilation target (e.g. "Emscripten"); None = host platform.system()
 
     @property
     def include_dir(self) -> Path:
@@ -109,13 +110,21 @@ def _cmake_list(path: Path) -> list[str]:
     return []
 
 
-def load_tree(src: Path, install: Path) -> OcctTree:
-    tree = OcctTree(src=src, install=install)
+def _has_installed_toolkit(install: Path, toolkit: str) -> bool:
+    lib_dir = install / "lib"
+    if lib_dir.is_dir() and any(lib_dir.glob(f"lib{toolkit}.*")):
+        return True
+    return any(install.glob(f"win64/*/lib/{toolkit}.lib"))
+
+
+def load_tree(src: Path, install: Path, target_platform: str | None = None) -> OcctTree:
+    tree = OcctTree(src=src, install=install, target_platform=target_platform)
     # The toolkit lists come from the sources and the headers from the install, so the two must be one OCCT. The prefix
     # carries no version (deps/occt): an install left from an older OCCT would otherwise be parsed against newer lists.
     if tree.version != tree.source_version:
         raise RuntimeError(f"OCCT install {install} is {tree.version}, the sources {src} are {tree.source_version}"
                            " -- rebuild the install (make occt) or pass the matching --occt / --occt-src")
+    use_gles = _has_installed_toolkit(install, "TKOpenGles") and not _has_installed_toolkit(install, "TKOpenGl")
     for module in MODULES:
         tk_list = src / "src" / module / "TOOLKITS.cmake"
         if not tk_list.exists():
@@ -125,22 +134,24 @@ def load_tree(src: Path, install: Path) -> OcctTree:
             tk = Toolkit(name=tk_name, module=module)
             pkg_file = tk_dir / "PACKAGES.cmake"
             if pkg_file.exists():
-                for pkg_name in _cmake_list(pkg_file):
-                    pkg_dir = tk_dir / pkg_name
+                for raw_pkg in _cmake_list(pkg_file):
+                    borrowed = "/" in raw_pkg
+                    pkg_dir = (tk_dir / raw_pkg).resolve() if borrowed else (tk_dir / raw_pkg)
+                    pkg_name = pkg_dir.name if (borrowed and use_gles and tk_name == "TKOpenGles") else raw_pkg
                     files_cmake = pkg_dir / "FILES.cmake"
                     headers: list[str] = []
                     if files_cmake.exists():
                         headers = [f for f in _cmake_list(files_cmake) if f.endswith(".hxx")]
                     pkg = Package(name=pkg_name, toolkit=tk_name, module=module, headers=headers)
                     tk.packages.append(pkg)
-                    tree.packages[pkg_name] = pkg
+                    if not (use_gles and tk_name == "TKOpenGl" and pkg_name == "OpenGl"):
+                        tree.packages[pkg_name] = pkg
             ext = tk_dir / "EXTERNLIB.cmake"
             if ext.exists():
                 tk.depends = [d for d in _cmake_list(ext) if d.startswith("TK") and d != tk_name]
             tree.toolkits[tk_name] = tk
     # A toolkit can *borrow* another's package: TKOpenGles compiles the same sources as TKOpenGl and lists them as
-    # "../TKOpenGl/OpenGl". The headers belong to the owner, so a borrowed entry (a path, not a bare package name)
-    # must not claim them -- R-LINK asked for libTKOpenGles, which a USE_GLES2=OFF build does not have (2026-09-22).
+    # "../TKOpenGl/OpenGl". The headers belong to the owner (TKOpenGl on desktop, TKOpenGles on GLES2/Emscripten).
     for pkg in tree.packages.values():
         if "/" in pkg.name:
             continue

@@ -1,5 +1,5 @@
-# Build, test and repair the nanocct wheel on five platforms: macOS arm64 and x86_64, Linux x86_64 and aarch64,
-# Windows amd64.
+# Build, test and repair the nanocct wheel on six platforms: macOS arm64 and x86_64, Linux x86_64 and aarch64,
+# Windows amd64, and PyEmscripten wasm32 (built on Linux aarch64).
 #
 # Every step is a Makefile target, so CI and a local build are the same commands: `make env`, `make deps`,
 # `make sources`, `make generate compile stubs wheel delocate test` -- each step once: the wheel is packed from what
@@ -30,8 +30,9 @@ on:
       macos_arm64:   { description: "macOS arm64 (macos-15)",           type: boolean, default: true }
       macos_x86_64:  { description: "macOS x86_64 (macos-15-intel)",    type: boolean, default: true }
       linux_x86_64:  { description: "Linux x86_64 (ubuntu-24.04)",      type: boolean, default: true }
-      linux_aarch64: { description: "Linux aarch64 (ubuntu-24.04-arm)", type: boolean, default: true }
-      windows_amd64: { description: "Windows amd64 (windows-2025)",     type: boolean, default: true }
+      linux_aarch64:       { description: "Linux aarch64 (ubuntu-24.04-arm)",       type: boolean, default: true }
+      windows_amd64:       { description: "Windows amd64 (windows-2025)",           type: boolean, default: true }
+      pyemscripten_wasm32: { description: "PyEmscripten wasm32 (ubuntu-24.04-arm)", type: boolean, default: true }
 
 env:
   # Bump to throw away every deps cache without touching a build script.
@@ -59,11 +60,13 @@ jobs:
           LINUX_X86_64: ${{ inputs.linux_x86_64 }}
           LINUX_AARCH64: ${{ inputs.linux_aarch64 }}
           WINDOWS_AMD64: ${{ inputs.windows_amd64 }}
+          PYEMSCRIPTEN_WASM32: ${{ inputs.pyemscripten_wasm32 }}
         run: |
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
           import json, os
           native = "deps/occt\ndeps/freetype\ndeps/freeimage\ndeps/rapidjson\n"
           ml = "deps/occt-manylinux\ndeps/freetype-ml\ndeps/freeimage-ml\ndeps/rapidjson\n"
+          wasm = "deps/occt-wasm\ndeps/freetype-wasm\ndeps/freeimage-wasm\ndeps/rapidjson\n"
           # what each platform's deps are built from: the deps-cache key hashes these and nothing else, so a change for
           # one platform no longer rebuilds OCCT on the others
           fetch = "deps/fetch-*.sh"
@@ -76,15 +79,19 @@ jobs:
           keys_windows = "\n".join([fetch, "deps/build-freetype-windows.sh", "deps/build-freeimage-windows.sh",
                                     "deps/build-occt-windows.sh", "deps/occt-windows-exports.txt",
                                     "deps/occt-windows-exports.cmake"])
+          keys_wasm = "\n".join([fetch, "deps/wasm-env.sh", "deps/build-freetype-wasm.sh",
+                                 "deps/build-freeimage-wasm.sh", "deps/freeimage-wasm.cmake",
+                                 "deps/build-occt-wasm.sh", "deps/occt-wasm.cmake"])
           table = [
-              ("MACOS_ARM64",   "macos-arm64",   "macos-15",         native, keys_macos),
-              ("MACOS_X86_64",  "macos-x86_64",  "macos-15-intel",   native, keys_macos),
-              ("LINUX_X86_64",  "linux-x86_64",  "ubuntu-24.04",     ml,     keys_linux),
-              ("LINUX_AARCH64", "linux-aarch64", "ubuntu-24.04-arm", ml,     keys_linux),
-              ("WINDOWS_AMD64", "windows-amd64", "windows-2025",     native, keys_windows),
+              ("MACOS_ARM64",         "macos-arm64",         "macos-15",         native, keys_macos,   ""),
+              ("MACOS_X86_64",        "macos-x86_64",        "macos-15-intel",   native, keys_macos,   ""),
+              ("LINUX_X86_64",        "linux-x86_64",        "ubuntu-24.04",     ml,     keys_linux,   ""),
+              ("LINUX_AARCH64",       "linux-aarch64",       "ubuntu-24.04-arm", ml,     keys_linux,   ""),
+              ("WINDOWS_AMD64",       "windows-amd64",       "windows-2025",     native, keys_windows, ""),
+              ("PYEMSCRIPTEN_WASM32", "pyemscripten-wasm32", "ubuntu-24.04-arm", wasm,   keys_wasm,    "PLATFORM=wasm"),
           ]
-          chosen = [{"platform": p, "runner": r, "deps": d, "deps_inputs": k}
-                    for var, p, r, d, k in table if os.environ[var] == "true"]
+          chosen = [{"platform": p, "runner": r, "deps": d, "deps_inputs": k, "make_flags": mf}
+                    for var, p, r, d, k, mf in table if os.environ[var] == "true"]
           if len(chosen) == 0:
               raise SystemExit("no platform selected")
           print("matrix=" + json.dumps({"include": chosen}))
@@ -139,6 +146,28 @@ jobs:
           if [ "$RUNNER_OS" != "Linux" ]; then ninja --version; fi
           if [ "$RUNNER_OS" = "Windows" ]; then command -v shasum; fi
 
+      # ---- PyEmscripten toolchain (needed before make deps) --------------------------------------------------------
+      # On PLATFORM=wasm, `make PLATFORM=wasm deps` cross-compiles with emsdk from deps/xbuildenv, so `make env`
+      # runs before `make deps` (with deps/xbuildenv cached across runs).
+      - name: (PyEmscripten) Restore xbuildenv cache
+        if: matrix.platform == 'pyemscripten-wasm32'
+        id: xbuildenv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: deps/xbuildenv
+          key: xbuildenv-${{ runner.arch }}-v${{ env.DEPS_CACHE_VERSION }}-${{ hashFiles('deps/wasm-env.sh', 'pyproject.toml') }}
+
+      - name: (PyEmscripten) make env
+        if: matrix.platform == 'pyemscripten-wasm32'
+        run: make ${{ matrix.make_flags }} env
+
+      - name: (PyEmscripten) Save xbuildenv cache
+        if: matrix.platform == 'pyemscripten-wasm32' && steps.xbuildenv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: deps/xbuildenv
+          key: ${{ steps.xbuildenv.outputs.cache-primary-key }}
+
       # ---- dependencies --------------------------------------------------------------------------------------------
       # matrix.deps_inputs is a newline-separated pattern list; hashFiles joins its arguments with newlines before
       # globbing anyway (actions/runner, HashFilesFunction.cs), so one such argument equals several.
@@ -151,7 +180,7 @@ jobs:
 
       - name: make deps
         if: steps.deps.outputs.cache-hit != 'true'
-        run: make deps
+        run: make ${{ matrix.make_flags }} deps
 
       # Saved right after `make deps`, not at the end of the job: a failing test must not throw away the OCCT build.
       - name: Save deps cache
@@ -195,27 +224,28 @@ jobs:
           key: nanocct-build-${{ matrix.platform }}-${{ steps.inputs.outputs.hash }}
 
       - name: make env
+        if: matrix.platform != 'pyemscripten-wasm32'
         run: make env
 
       - name: make generate
         if: steps.build.outputs.cache-hit != 'true'
-        run: make generate
+        run: make ${{ matrix.make_flags }} generate
 
       - name: make compile
         if: steps.build.outputs.cache-hit != 'true'
-        run: make compile
+        run: make ${{ matrix.make_flags }} compile
 
       - name: make stubs
         if: steps.build.outputs.cache-hit != 'true'
-        run: make stubs
+        run: make ${{ matrix.make_flags }} stubs
 
       - name: make wheel
         if: steps.build.outputs.cache-hit != 'true'
-        run: make wheel
+        run: make ${{ matrix.make_flags }} wheel
 
       - name: make delocate
         if: steps.build.outputs.cache-hit != 'true'
-        run: make delocate
+        run: make ${{ matrix.make_flags }} delocate
 
       - name: Save build cache
         if: steps.build.outputs.cache-hit != 'true'
@@ -228,17 +258,19 @@ jobs:
           key: ${{ steps.build.outputs.cache-primary-key }}
 
       - name: make test
-        run: make test
+        run: make ${{ matrix.make_flags }} test
 
-      # the same cp312-abi3 wheel again on the oldest Python it supports
+      # the same cp312-abi3 wheel again on the oldest Python it supports (Pyodide 314.0.8 runs Python 3.14 only)
       - name: make test (Python 3.12)
+        if: matrix.platform != 'pyemscripten-wasm32'
         run: make test PY_VERSION=3.12
 
       # The third-party suites of nanocct-tests (OCCT's GTests in Python, build123d at a pinned commit) against the wheel
       # just built: it goes into their wheels/ (else PyPI's release would be tested). nanocct-tests at the head of its
       # main, the log names the commit; the packages it installs from PyPI are listed by its `make env`. Before the
-      # wheel cache, like the tests above.
+      # wheel cache, like the tests above. Host-only for now (nanocct-tests invokes native uv/Python).
       - name: make tests (nanocct-tests)
+        if: matrix.platform != 'pyemscripten-wasm32'
         run: |
           third="$(cd .. && pwd)/third-party"
           git clone --depth 1 https://github.com/bernhard-42/nanocct-tests.git "$third/nanocct-tests"

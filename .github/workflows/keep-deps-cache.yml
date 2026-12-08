@@ -1,4 +1,4 @@
-# Keep the five deps caches of build-wheels.yml alive between OCCT releases.
+# Keep the six deps caches of build-wheels.yml alive between OCCT releases.
 #
 # GitHub removes a cache entry not accessed for 7 days, and a restore counts as an access (measured 2026-09-30: every
 # deps cache's lastAccessedAt is the time the last build restored it). The deps change only with a new OCCT or an edit
@@ -42,10 +42,12 @@ jobs:
           import json
           native = "deps/occt\ndeps/freetype\ndeps/freeimage\ndeps/rapidjson\n"
           ml = "deps/occt-manylinux\ndeps/freetype-ml\ndeps/freeimage-ml\ndeps/rapidjson\n"
-          # the same five as build-wheels.yml's select job: platform, runner, what the deps cache holds
+          wasm = "deps/occt-wasm\ndeps/freetype-wasm\ndeps/freeimage-wasm\ndeps/rapidjson\n"
+          # the same six as build-wheels.yml's select job: platform, runner, what the deps cache holds
           table = [("macos-arm64", "macos-15", native), ("macos-x86_64", "macos-15-intel", native),
                    ("linux-x86_64", "ubuntu-24.04", ml), ("linux-aarch64", "ubuntu-24.04-arm", ml),
-                   ("windows-amd64", "windows-2025", native)]
+                   ("windows-amd64", "windows-2025", native),
+                   ("pyemscripten-wasm32", "ubuntu-24.04-arm", wasm)]
           rows = [line.rstrip("\n").split("\t") for line in open("caches.tsv") if line.strip() != ""]
           chosen = []
           for platform, runner, deps in table:

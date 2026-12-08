@@ -7,6 +7,7 @@ build/
 build-win/
 build-win-exportall/
 build-ml/
+build-wasm/
 /_build_nanocct.bat
 __pycache__/
 *.pyc
@@ -22,17 +23,24 @@ deps/occt-exportall/
 deps/occt-exportall-build/
 deps/occt-build-ml/
 deps/occt-manylinux/
+deps/occt-build-wasm/
+deps/occt-wasm/
+deps/xbuildenv/
 deps/freetype-src/
 deps/freetype-build/
 deps/freetype/
 deps/freetype-build-ml/
 deps/freetype-ml/
+deps/freetype-build-wasm/
+deps/freetype-wasm/
 deps/freetype-2.14.3.tar.xz
 deps/freeimage-src/
 deps/freeimage-build/
 deps/freeimage/
 deps/freeimage-build-ml/
 deps/freeimage-ml/
+deps/freeimage-build-wasm/
+deps/freeimage-wasm/
 deps/rapidjson-src/
 deps/rapidjson/
 deps/rapidjson-1.1.0.tar.gz
@@ -68,6 +76,7 @@ reviews/
 stage-mac/
 stage-ml/
 stage-win/
+stage-wasm/
 
 # built and repaired wheels (make wheel); the repaired one carries the bundled OCCT libraries, ~44 MB
 dist/

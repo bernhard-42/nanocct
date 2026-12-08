@@ -6,7 +6,7 @@
 #   name       the component
 #   spdx       its licence term(s) in the expression, each an SPDX identifier or a LicenseRef- defined by its file
 #   files      its licence texts, relative to the repository root (all of them ship in every wheel)
-#   platforms  the wheels that contain it: "macos", "linux", "windows"
+#   platforms  the wheels that contain it: "macos", "linux", "windows", "emscripten"
 #   library    a shared library the repair tool bundles for it (`libfreetype-2f3b32b6.so.6.16.1` -> "freetype"), checked
 #              against the libraries a repaired wheel really carries
 #   notice     the phrase in ../NOTICE that names it
@@ -20,74 +20,74 @@
 name = "nanocct"
 spdx = ["Apache-2.0"]
 files = ["LICENSE"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "Open CASCADE Technology 8.0.2: the libTK* libraries, and the .pyi type stubs as a whole"
 spdx = ["LGPL-2.1-only WITH OCCT-exception-1.0"]
 files = ["licenses/OCCT-LGPL-2.1.txt", "licenses/OCCT-LGPL-exception.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "Unicode ConvertUTF code inside OCCT (NCollection_UtfIterator), in libTKernel"
 spdx = ["Unicode-3.0"]
 files = ["licenses/OCCT-Unicode-3.0.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 occt_sources = ["src/FoundationClasses/TKernel/NCollection/NCollection_UtfIterator.lxx"]
 
 [[component]]
 name = "David M. Gay's strtod inside OCCT (Standard_Strtod), in libTKernel"
 spdx = ["dtoa"]
 files = ["licenses/OCCT-dtoa.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 occt_sources = ["src/FoundationClasses/TKernel/Standard/Standard_Strtod.cxx"]
 
 [[component]]
 name = "flex's FlexLexer.h inside OCCT, used by the STEP lexer in libTKDESTEP"
 spdx = ["LicenseRef-FlexLexer"]
 files = ["licenses/OCCT-FlexLexer.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 occt_sources = ["src/FoundationClasses/TKernel/FlexLexer/FlexLexer.h"]
 
 [[component]]
 name = "DELABELLA Delaunay triangulation inside OCCT, in libTKMesh"
 spdx = ["MIT"]
 files = ["licenses/OCCT-delabella-MIT.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 occt_sources = ["src/ModelingAlgorithms/TKMesh/BRepMesh/delabella.pxx", "src/ModelingAlgorithms/TKMesh/BRepMesh/delabella.cpp"]
 
 [[component]]
 name = "the Halton sampler inside OCCT (OpenGl_HaltonSampler), in libTKOpenGl"
 spdx = ["MIT"]
 files = ["licenses/OCCT-Halton-MIT.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 occt_sources = ["src/Visualization/TKOpenGl/OpenGl/OpenGl_HaltonSampler.hxx"]
 
 [[component]]
 name = "the Khronos OpenGL headers inside OCCT, in libTKOpenGl"
 spdx = ["LicenseRef-Khronos-khrplatform", "MIT"]
 files = ["licenses/OCCT-Khronos-khrplatform.txt", "licenses/OCCT-Khronos-glext-MIT.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 occt_sources = ["src/Visualization/TKOpenGl/OpenGl/OpenGl_khrplatform.h", "src/Visualization/TKOpenGl/OpenGl/OpenGl_glext.h"]
 
 [[component]]
 name = "the DejaVu Sans font subset inside OCCT, embedded in libTKService"
 spdx = ["Bitstream-Vera"]
 files = ["licenses/OCCT-DejaVu-Bitstream-Vera.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 occt_sources = ["src/Visualization/TKService/Font/Font_DejavuSans_Latin_woff.pxx"]
 
 [[component]]
 name = "FreeType 2.14.3, statically linked into libTKService"
 spdx = ["FTL"]
 files = ["licenses/FreeType-FTL.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "FreeImage 3.19.15"
 spdx = ["FreeImage"]
 files = ["licenses/FreeImage-FIPL.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 library = "FreeImage"
 notice = "FreeImage Public License"
 
@@ -95,55 +95,55 @@ notice = "FreeImage Public License"
 name = "zlib, compiled into libFreeImage"
 spdx = ["Zlib"]
 files = ["licenses/zlib.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "libpng, compiled into libFreeImage"
 spdx = ["libpng-2.0", "libpng-1.6.35"]
 files = ["licenses/libpng.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "libjpeg 10 (IJG), compiled into libFreeImage"
 spdx = ["LicenseRef-IJG-libjpeg-10"]
 files = ["licenses/libjpeg-IJG.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "libtiff, compiled into libFreeImage"
 spdx = ["libtiff"]
 files = ["licenses/libtiff.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "OpenJPEG, compiled into libFreeImage"
 spdx = ["BSD-2-Clause"]
 files = ["licenses/OpenJPEG-BSD-2-Clause.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "the OpenEXR-derived half-float implementation (Imath), compiled into libFreeImage"
 spdx = ["BSD-3-Clause"]
 files = ["licenses/Imath-Half-BSD-3-Clause.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "RapidJSON 1.1.0, compiled into OCCT's glTF reader"
 spdx = ["MIT"]
 files = ["licenses/RapidJSON.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "nanobind 3.1.0, compiled into every extension module"
 spdx = ["BSD-3-Clause"]
 files = ["licenses/nanobind-BSD-3-Clause.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "tsl::robin_map, vendored inside nanobind"
 spdx = ["MIT"]
 files = ["licenses/robin_map-MIT.txt"]
-platforms = ["macos", "linux", "windows"]
+platforms = ["macos", "linux", "windows", "emscripten"]
 
 [[component]]
 name = "fontconfig 2.13.1 (AlmaLinux 8)"

@@ -172,14 +172,17 @@ def clang_args(tree: OcctTree) -> list[str]:
         candidate = tree.install.parent.joinpath(*parts)
         if candidate.is_dir():
             args.append(f"-I{candidate}")
-    rd = _resource_dir()
-    if rd is not None:
-        args += ["-resource-dir", rd]
-    if platform.system() == "Darwin":
+    target = tree.target_platform or platform.system()
+    extra = os.environ.get("NANOCCT_CLANG_ARGS", "").split()
+    if "-resource-dir" not in extra:
+        rd = _resource_dir()
+        if rd is not None:
+            args += ["-resource-dir", rd]
+    if target == "Darwin":
         sdk = subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True, check=True).stdout.strip()
         if sdk != "":
             args += ["-isysroot", sdk]
-    elif platform.system() == "Windows":
+    elif target == "Windows":
         # libclang finds the MSVC toolchain and the Windows SDK by itself, but MSVC's STL refuses a clang older than
         # its own vintage (yvals_core.h: "STL1000: Unexpected compiler version, expected Clang 19.0.0 or newer"
         # against MSVC 14.44, "Clang 20 or newer" against 14.51), and the pip libclang wheel is 18.1.1 -- the newest
@@ -194,8 +197,8 @@ def clang_args(tree: OcctTree) -> list[str]:
         args += ["-D_MSVC_STL_USE_ABORT_AS_DOOM_FUNCTION"]
     # An escape hatch for an environment libclang cannot work out by itself. It exists for the manylinux container,
     # where the compiler is gcc-toolset-14 under /opt/rh but libclang's GCC detection only searches /usr/lib/gcc and
-    # would read the image's gcc 8 standard library instead (deps/manylinux.Dockerfile sets --gcc-install-dir).
-    extra = os.environ.get("NANOCCT_CLANG_ARGS", "").split()
+    # would read the image's gcc 8 standard library instead (deps/manylinux.Dockerfile sets --gcc-install-dir), and for
+    # Emscripten cross-generation (deps/wasm-env.sh sets --target, --sysroot, -isystem, -resource-dir).
     if len(extra) > 0:
         args += extra
         print(f"clang args from NANOCCT_CLANG_ARGS: {' '.join(extra)}", file=sys.stderr)

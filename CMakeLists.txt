@@ -7,6 +7,14 @@ find_package(Python 3.12 COMPONENTS Interpreter Development.Module Development.S
 execute_process(COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
                 OUTPUT_STRIP_TRAILING_WHITESPACE OUTPUT_VARIABLE nanobind_ROOT)
 find_package(nanobind CONFIG REQUIRED)
+if(EMSCRIPTEN AND NOT NB_SUFFIX_S STREQUAL ".abi3.so")
+  message(FATAL_ERROR "nanocct: EMSCRIPTEN build must produce .abi3.so (got '${NB_SUFFIX_S}'); pass -DPython_SOSABI=abi3 -DCMAKE_SHARED_MODULE_SUFFIX=.so")
+endif()
+if(EMSCRIPTEN)
+  # nanobind 3.1.0 headers call fprintf(stderr, ...) without including <stdio.h>; under CPython 3.14 +
+  # Py_LIMITED_API + Emscripten musl, <Python.h> does not pull in stderr.
+  add_compile_options(-include stdio.h)
+endif()
 
 # OCCT: the local build in deps/ by default (see deps/build-occt-macos.sh)
 set(NANOCCT_OCCT_DIR "${CMAKE_SOURCE_DIR}/deps/occt" CACHE PATH "OCCT installation prefix")
@@ -33,7 +41,7 @@ endif()
 # by name only when both are marked non-unique -- clang marks only those of default visibility, as OCCT's are. Under
 # nanobind's -fvisibility=hidden an H-array created by nanocct failed OCCT's own occ::down_cast, and OCCT dereferenced the
 # null handle (2026-09-30). It exports no symbol: clang keeps such RTTI hidden (measured).
-if(APPLE)
+if(APPLE OR EMSCRIPTEN)
   set(NANOCCT_VISIBILITY -fvisibility-ms-compat)
 endif()
 
@@ -73,17 +81,19 @@ endforeach()
 # loop above and tracked in git (src/cpp/AddOns, kept by .gitignore and untouched by `make clean_gen`). It holds
 # the helpers that zero-copy views cannot express because they are computations rather than data,
 # and, rarely, a workaround for an OCCT bug that is not fixed upstream (Binding-Rules.md R-ADDON).
-nanobind_add_module(_AddOns STABLE_ABI NB_DOMAIN nanocct "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/_AddOns.cpp"
-                    "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/Tessellator.cpp"
-                    "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/ShapeClean.cpp")
-target_compile_options(_AddOns PRIVATE ${NANOCCT_VISIBILITY})
-target_include_directories(_AddOns PRIVATE "${CMAKE_SOURCE_DIR}/src/cpp/common")
-if(MSVC)
-  target_compile_options(_AddOns PRIVATE /wd4996)
-else()
-  target_compile_options(_AddOns PRIVATE -Wno-deprecated-declarations)
+if(TARGET TKShHealing)
+  nanobind_add_module(_AddOns STABLE_ABI NB_DOMAIN nanocct "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/_AddOns.cpp"
+                      "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/Tessellator.cpp"
+                      "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/ShapeClean.cpp")
+  target_compile_options(_AddOns PRIVATE ${NANOCCT_VISIBILITY})
+  target_include_directories(_AddOns PRIVATE "${CMAKE_SOURCE_DIR}/src/cpp/common")
+  if(MSVC)
+    target_compile_options(_AddOns PRIVATE /wd4996)
+  else()
+    target_compile_options(_AddOns PRIVATE -Wno-deprecated-declarations)
+  endif()
+  # BRepGProp_Face lives in TKTopAlgo; ShapeClean needs ShapeUpgrade (TKShHealing) and Geom2dConvert (TKGeomBase)
+  target_link_libraries(_AddOns PRIVATE TKShHealing TKTopAlgo TKGeomBase TKBRep TKG2d TKG3d TKMath TKernel)
+  set_target_properties(_AddOns PROPERTIES INSTALL_RPATH "${NANOCCT_OCCT_DIR}/lib")
+  install(TARGETS _AddOns LIBRARY DESTINATION nanocct)
 endif()
-# BRepGProp_Face lives in TKTopAlgo; ShapeClean needs ShapeUpgrade (TKShHealing) and Geom2dConvert (TKGeomBase)
-target_link_libraries(_AddOns PRIVATE TKShHealing TKTopAlgo TKGeomBase TKBRep TKG2d TKG3d TKMath TKernel)
-set_target_properties(_AddOns PROPERTIES INSTALL_RPATH "${NANOCCT_OCCT_DIR}/lib")
-install(TARGETS _AddOns LIBRARY DESTINATION nanocct)

@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wasm has no subprocess or OS RSS API")
+
 ROOT = Path(__file__).parents[1]
 BYTES_PER_CALL = 16
 FLOOR = 512 * 1024

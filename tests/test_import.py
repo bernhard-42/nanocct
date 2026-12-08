@@ -19,6 +19,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wasm cannot spawn child processes")
+
 ROOT = Path(__file__).parents[1]
 MANIFEST = ROOT / "src" / "cpp" / "manifest.json"
 

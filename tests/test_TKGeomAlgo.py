@@ -3,6 +3,7 @@ solvers (GccAna), intersections, and the rules this toolkit introduced -- ambigu
 non-self-contained headers without a forward declaration (R-PRELUDE), per-overload undefined members (R-UNDEFINED)."""
 import importlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -133,6 +134,7 @@ def test_curve_surface_intersection():
                "after out-param removal -> bound as Parameters__float__float__float" in l for l in REPORT.read_text().splitlines())
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wasm cannot spawn child processes")
 def test_const_ref_results_of_uncopyable_classes_are_references():
     """R-RESULT (2026-09-30): Extrema() returns `const Extrema_ExtCC&` (and ExtCS, ExtPS); those classes cannot be copied
     (a deleted `T(T&)` copy constructor, a non-copyable member), and nanobind's default copy aborted the whole process.

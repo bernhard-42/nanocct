@@ -52,8 +52,14 @@ fi
 # `import nanocct` works anywhere in the venv without PYTHONPATH. It must stay the ONLY copy: nanobind registers
 # its types per NB_DOMAIN, and a wheel-installed nanocct beside this one aborts the import with "Critical nanobind
 # error" and no traceback -- which is why the compile step uninstalls that copy first.
+# Skip when staging WebAssembly binaries (\0asm): host Python cannot import them.
+first_ext="$(find "$STAGE/nanocct" -maxdepth 1 -type f -name '*.abi3.so' | head -n 1 || true)"
+is_wasm=0
+if [ -n "$first_ext" ] && [ "$(head -c 4 "$first_ext" | od -An -tx1 | tr -d ' \n')" = "0061736d" ]; then
+    is_wasm=1
+fi
 SITE=$(echo "$ROOT"/.venv/lib/python3.*/site-packages)
-if [ -d "$SITE" ]; then
+if [ "$is_wasm" -eq 0 ] && [ -d "$SITE" ]; then
     printf '%s\n' "$ROOT/$(basename "$STAGE")" > "$SITE/_nanocct_dev.pth"
     echo "stage: $SITE/_nanocct_dev.pth -> $STAGE"
 fi

@@ -37,9 +37,62 @@ def _windows_library(install: Path, toolkit: str) -> Path | None:
     return hits[0] if len(hits) > 0 else None
 
 
+def _is_wasm_binary(path: Path) -> bool:
+    try:
+        with path.open("rb") as f:
+            return f.read(4) == b"\x00asm"
+    except OSError:
+        return False
+
+
+def _wasm_defined_symbols(path: Path) -> set[str]:
+    """Exported function and global names from a WebAssembly binary's Export section (section ID 7)."""
+    data = path.read_bytes()
+    if len(data) < 8 or data[:4] != b"\x00asm":
+        raise ValueError(f"{path}: not a WebAssembly binary")
+    pos = 8
+    n = len(data)
+
+    def read_uleb() -> int:
+        nonlocal pos
+        result = 0
+        shift = 0
+        while True:
+            b = data[pos]
+            pos += 1
+            result |= (b & 0x7F) << shift
+            if (b & 0x80) == 0:
+                return result
+            shift += 7
+
+    symbols: set[str] = set()
+    while pos < n:
+        sec_id = data[pos]
+        pos += 1
+        sec_size = read_uleb()
+        sec_end = pos + sec_size
+        if sec_id == 7:  # Export section
+            count = read_uleb()
+            for _ in range(count):
+                name_len = read_uleb()
+                name = data[pos:pos + name_len].decode("utf-8", errors="replace")
+                pos += name_len
+                kind = data[pos]
+                pos += 1
+                _index = read_uleb()
+                if kind in (0, 3):  # function (0) or global/data (3)
+                    symbols.add(name)
+            break
+        pos = sec_end
+    return symbols
+
+
 def unavailable_reason(install: Path, toolkit: str) -> str:
     """Why defined_symbols() returned None -- the causes are different and the message used to claim the first
     for all (a Linux box with only the OCCT *headers* staged said "nm unavailable", 2026-09-23)."""
+    wasm_lib = install / "lib" / f"lib{toolkit}.so"
+    if wasm_lib.is_file() and _is_wasm_binary(wasm_lib):
+        return f"failed to read WebAssembly exports from {wasm_lib}"
     if platform.system() == "Windows":
         if dumpbin_path() is None:
             return "dumpbin not found (no Visual Studio installation reported by vswhere)"
@@ -71,6 +124,11 @@ def destructor_defined(mangled: str, symbols: set[str]) -> bool:
 
 def defined_symbols(install: Path, toolkit: str) -> set[str] | None:
     """Mangled names with a definition in lib<toolkit>; None if unavailable."""
+    # WebAssembly SIDE_MODULE (.so starting with \0asm): read Export section directly so cross-generation works
+    # on any host without relying on native nm.
+    wasm_lib = install / "lib" / f"lib{toolkit}.so"
+    if wasm_lib.is_file() and _is_wasm_binary(wasm_lib):
+        return _wasm_defined_symbols(wasm_lib)
     if platform.system() == "Windows":
         dumpbin, lib = dumpbin_path(), _windows_library(install, toolkit)
         if dumpbin is None or lib is None:

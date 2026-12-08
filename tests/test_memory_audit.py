@@ -12,9 +12,13 @@ calls do not accumulate keep-alives. Categories: 1 a method stores its argument'
 """
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from test_lifetime import _ok, _run
+
+pytestmark = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wasm cannot spawn child processes")
 
 
 def run(body: str):

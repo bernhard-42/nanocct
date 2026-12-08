@@ -5,6 +5,7 @@ extension), plus the generic NCollection container classes so that NCollection_A
 """
 from __future__ import annotations
 
+import argparse
 import ast
 import json
 import re
@@ -363,52 +364,64 @@ def _stub_of(shim: Path) -> Path:
     return shim.with_suffix(".pyi")
 
 
-# The stubgen script, run per module in a subprocess. R-ALIAS: its last step writes a typedef alias as an assignment by
-# module + __qualname__ (stubgen's `from X import A as B` is no re-export and wrong for a nested class)
-_STUBGEN = r"""
-import re, sys, importlib
+# The stubgen script, run per module (or per batch of modules via --batch-size) in a subprocess. R-ALIAS: its last
+# step writes a typedef alias as an assignment by module + __qualname__ (stubgen's `from X import A as B` is no
+# re-export and wrong for a nested class).
+_STUBGEN_BATCH = r"""
+import importlib, json, re, sys
 from pathlib import Path
+if sys.argv[3]:
+    sys.path.append(sys.argv[3])
 from nanobind.stubgen import StubGen
 # A stub must name every type a signature mentions, including types other toolkits register -- and since
 # nanocct/__init__.py stopped importing eagerly (Binding-Rules.md 7a) nothing else pulls them in, so a cross-toolkit
 # parameter would render as a bare name instead of nanocct.<pkg>.<Class>. Load every toolkit first: stub
 # generation is the one place that deliberately wants all of them.
 import nanocct
-for _tk in sys.argv[3].split(","):
-    importlib.import_module("nanocct._" + _tk)
-mod = importlib.import_module(sys.argv[1])
-out = Path(sys.argv[2])
-# include_private: stubgen drops a name that starts or ends with a single underscore as private -- but those are C++ names
-# here: the R-KEYWORD enum values (GProp_PEquation.Type.None_), OCCT's own `a_()`/`mainial_`, and the structs
-# AIS_ViewInputBuffer::_orientation & co., which the stubs then referenced without defining
-sg = StubGen(module=mod, recursive=True, quiet=True, output_file=out, include_private=True)   # recursive: C++ namespaces are submodules
-sg.put(mod)
-text = sg.get()
-# stubgen binds an imported class as "from nanocct.GC import GC_MakeSegment2d as GCE2d_MakeSegment", which a stub
-# does not re-export (typing spec: only the `X as X` form does; ty enforces it), and by __name__, which is wrong for
-# a nested class (using CurveD1 = Geom_Curve::ResD1): re-bind such aliases as assignments by module + __qualname__
-fixes = []
-for name, value in vars(mod).items():
-    if isinstance(value, type) and value.__module__ != mod.__name__ and name != value.__qualname__:
-        # stubgen writes the import on one line when it fits in 70 characters, else as a parenthesised block
-        # (nanobind stubgen.py: `items_v0 if len(items_v0) <= 70 else items_v1`), so both layouts occur
-        text, n = re.subn(rf"^    {re.escape(value.__name__)} as {re.escape(name)},?\n", "", text, flags=re.M)
-        if n == 0:
-            item = f"{value.__name__} as {name}"
-            one_line = re.search(rf"^from {re.escape(value.__module__)} import (?!\()(.+)\n", text, flags=re.M)
-            if one_line is not None and item in one_line.group(1).split(", "):
-                rest = [i for i in one_line.group(1).split(", ") if i != item]
-                # nothing left: leave the empty block the wrapped case leaves, so the step below handles both alike
-                kept = f"from {value.__module__} import {', '.join(rest)}\n" if len(rest) > 0 else f"from {value.__module__} import (\n)\n"
-                text = text[:one_line.start()] + kept + text[one_line.end():]
-                n = 1
-        if n > 0:
-            fixes.append(f"{name} = {value.__module__}.{value.__qualname__}\n")
-            have = re.search(rf"^import {re.escape(value.__module__)}$", text, flags=re.M) is not None
-            text = re.sub(rf"^from {re.escape(value.__module__)} import \(\n\)\n", "" if have else f"import {value.__module__}\n", text, flags=re.M)
-if len(fixes) > 0:
-    text = text.rstrip("\n") + "\n\n# C++ typedef aliases\n" + "".join(fixes)
-out.write_text(text)
+for _tk in sys.argv[1].split(","):
+    if _tk:
+        importlib.import_module("nanocct._" + _tk)
+for _mod_name, _out_str in json.loads(sys.argv[2]):
+    mod = importlib.import_module(_mod_name)
+    out = Path(_out_str)
+    # include_private: stubgen drops a name that starts or ends with a single underscore as private -- but those are C++ names
+    # here: the R-KEYWORD enum values (GProp_PEquation.Type.None_), OCCT's own `a_()`/`mainial_`, and the structs
+    # AIS_ViewInputBuffer::_orientation & co., which the stubs then referenced without defining
+    sg = StubGen(module=mod, recursive=True, quiet=True, output_file=out, include_private=True)   # recursive: C++ namespaces are submodules
+    sg.put(mod)
+    text = sg.get()
+    # stubgen binds an imported class as "from nanocct.GC import GC_MakeSegment2d as GCE2d_MakeSegment", which a stub
+    # does not re-export (typing spec: only the `X as X` form does; ty enforces it), and by __name__, which is wrong for
+    # a nested class (using CurveD1 = Geom_Curve::ResD1): re-bind such aliases as assignments by module + __qualname__
+    fixes = []
+    for name, value in vars(mod).items():
+        if isinstance(value, type) and value.__module__ != mod.__name__ and name != value.__qualname__:
+            # stubgen writes the import on one line when it fits in 70 characters, else as a parenthesised block
+            # (nanobind stubgen.py: `items_v0 if len(items_v0) <= 70 else items_v1`), so both layouts occur
+            text, n = re.subn(rf"^    {re.escape(value.__name__)} as {re.escape(name)},?\n", "", text, flags=re.M)
+            if n == 0:
+                item = f"{value.__name__} as {name}"
+                one_line = re.search(rf"^from {re.escape(value.__module__)} import (?!\()(.+)\n", text, flags=re.M)
+                if one_line is not None and item in one_line.group(1).split(", "):
+                    rest = [i for i in one_line.group(1).split(", ") if i != item]
+                    # nothing left: leave the empty block the wrapped case leaves, so the step below handles both alike
+                    kept = f"from {value.__module__} import {', '.join(rest)}\n" if len(rest) > 0 else f"from {value.__module__} import (\n)\n"
+                    text = text[:one_line.start()] + kept + text[one_line.end():]
+                    n = 1
+            if n > 0:
+                fixes.append(f"{name} = {value.__module__}.{value.__qualname__}\n")
+                have = re.search(rf"^import {re.escape(value.__module__)}$", text, flags=re.M) is not None
+                text = re.sub(rf"^from {re.escape(value.__module__)} import \(\n\)\n", "" if have else f"import {value.__module__}\n", text, flags=re.M)
+    if len(fixes) > 0:
+        text = text.rstrip("\n") + "\n\n# C++ typedef aliases\n" + "".join(fixes)
+    out.write_text(text)
+if sys.platform == "emscripten":
+    import gc
+    del mod, sg
+    for _k, _m in list(sys.modules.items()):
+        if _k.startswith("nanocct") and _m is not None:
+            _m.__dict__.clear()
+    gc.collect()
 """
 
 
@@ -460,32 +473,55 @@ def _with_occt_notice(text: str) -> str:
     return notice + text
 
 
-def _stubgen(module: str, out: Path) -> None:
+def _stubgen_batch(items: list[tuple[str, Path]], python: str, extra_path: str) -> list[Path]:
     """nanobind's stubgen through its API: the CLI needs a module __file__ for recursive mode, extension submodules
-    have none. The stub of a namespace submodule lands next to out (<pkg>/__init__.pyi + <pkg>/<Namespace>.pyi)."""
-    subprocess.run([sys.executable, "-c", _STUBGEN, module, str(out), _ALL_TOOLKITS], check=True, cwd="/")
-    assert out.exists(), out
+    have none. The stub of a namespace submodule lands next to out (<pkg>/__init__.pyi + <pkg>/<Namespace>.pyi).
+    When python is a cross-target interpreter (e.g. Pyodide under Node.js), extra_path appends the host site-packages
+    at the end of sys.path so pure-Python nanobind.stubgen is importable without shadowing target native modules."""
+    payload = json.dumps([[mod, str(out)] for mod, out in items])
+    subprocess.run([python, "-c", _STUBGEN_BATCH, _ALL_TOOLKITS, payload, extra_path], check=True, cwd="/")
+    for _, out in items:
+        assert out.exists(), out
+    return [out for _, out in items]
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate .pyi type stubs for nanocct.")
+    parser.add_argument("--python", default=sys.executable,
+                        help="Python interpreter that can import nanocct (default: current interpreter)")
+    parser.add_argument("--batch-size", type=int, default=1,
+                        help="Modules per subprocess (default: 1; use >1 to amortise Pyodide startup)")
+    args = parser.parse_args(argv)
+    extra_path = ""
+    if Path(args.python).resolve() != Path(sys.executable).resolve():
+        import nanobind
+        extra_path = str(Path(nanobind.__file__).resolve().parent.parent)
+
     classes, templates = _CLASSES, _MANIFEST["templates"]
+    built_tks = set(_MANIFEST.get("packages", {}).values())
     toolkit_of = {}
     for pkg_file in _shims():
         m = re.search(r"from nanocct\._(\w+)\.(\w+) import \*", pkg_file.read_text())
         if m is not None:
+            if m.group(1) == "AddOns" and "TKShHealing" not in built_tks:
+                continue
             toolkit_of[m.group(2)] = (m.group(1), _stub_of(pkg_file))
     # One stub per package module, and they are 97 % of the run (measured 2026-09-24: 97.8 s of 100.8 s, 276 ms per
     # module and flat). Each already runs in a subprocess of its own and writes one file nothing else touches, so they
     # just have to be started at the same time; a thread per subprocess is enough, the work is all in the children.
     # Everything below this loop reads the files it wrote and stays sequential.
     modules = sorted(toolkit_of.items())
-    jobs, how = jobs_from_env(len(modules))
-    print(f"stubs: {len(modules)} modules, {jobs} job{'' if jobs == 1 else 's'} ({how})", file=sys.stderr)
+    batch_size = max(1, args.batch_size)
+    batches = [[(f"nanocct._{tk}.{pkg}", out) for pkg, (tk, out) in modules[i:i + batch_size]]
+               for i in range(0, len(modules), batch_size)]
+    jobs, how = jobs_from_env(len(batches))
+    print(f"stubs: {len(modules)} modules in {len(batches)} batch{'' if len(batches) == 1 else 'es'}, "
+          f"{jobs} job{'' if jobs == 1 else 's'} ({how})", file=sys.stderr)
     with ThreadPoolExecutor(jobs) as pool:
-        done = {pool.submit(_stubgen, f"nanocct._{tk}.{pkg}", out): out for pkg, (tk, out) in modules}
+        done = [pool.submit(_stubgen_batch, batch, args.python, extra_path) for batch in batches]
         for future in done:
-            future.result()                       # the first failure is raised here, with its traceback
-            print(f"stub {done[future].relative_to(ROOT)}", file=sys.stderr)
+            for out in future.result():           # the first failure is raised here, with its traceback
+                print(f"stub {out.relative_to(ROOT)}", file=sys.stderr)
     # nanocct/__init__.pyi: the package is lazy at runtime (PEP 562 __getattr__), so a checker only knows
     # `nanocct.gp` exists if the stub says so. `import X as X` is the re-export form the typing spec requires.
     pkgs = sorted({pkg for pkg, _ in toolkit_of.items()})

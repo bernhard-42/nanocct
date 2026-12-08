@@ -47,11 +47,11 @@ DEPS    := $(ROOT)/deps
 UNAME_S := $(shell uname -s)
 
 ifeq ($(UNAME_S),Darwin)
-  PLATFORM := macos
+  HOST_PLATFORM := macos
 else ifeq ($(UNAME_S),Linux)
-  PLATFORM := linux
+  HOST_PLATFORM := linux
 else ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(UNAME_S)))
-  PLATFORM := windows
+  HOST_PLATFORM := windows
 else ifeq ($(UNAME_S),)
   # `uname` produced nothing: almost certainly cmd.exe or PowerShell. Everything here is POSIX -- uname, cygpath,
   # shell recipes -- and the Windows build reaches MSVC by importing vcvars64 from a generated .bat, which is a
@@ -59,6 +59,11 @@ else ifeq ($(UNAME_S),)
   $(error run this from Git Bash -- `uname` is not available, so this looks like cmd.exe or PowerShell)
 else
   $(error unsupported platform '$(UNAME_S)')
+endif
+
+PLATFORM ?= $(HOST_PLATFORM)
+ifeq (,$(filter macos linux windows wasm,$(PLATFORM)))
+  $(error unsupported PLATFORM '$(PLATFORM)' -- expected macos, linux, windows or wasm)
 endif
 
 
@@ -75,7 +80,12 @@ TOOLKITS := TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo TKTopAlgo TK
             TKHLR TKHelix TKMesh TKFillet TKOffset TKFeat TKXMesh TKService TKV3d TKOpenGl TKMeshVS TKCDF \
             TKLCAF TKCAF TKVCAF TKBinL TKBin TKXmlL TKXml TKDE TKXSBase TKXCAF TKDEIGES TKDESTEP TKDESTL \
             TKRWMesh TKDEGLTF TKDEOBJ TKDEPLY TKDEVRML TKBinXCAF TKXmlXCAF TKDECascade
-TK_FLAGS := --toolkit $(TOOLKITS)
+TOOLKITS_WASM := $(patsubst TKOpenGl,TKOpenGles,$(TOOLKITS))
+ifeq ($(PLATFORM),wasm)
+  TK_FLAGS := --toolkit $(TOOLKITS_WASM)
+else
+  TK_FLAGS := --toolkit $(TOOLKITS)
+endif
 
 
 # = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
@@ -116,12 +126,18 @@ else
   RUN_SH :=
 endif
 PY         := $(ROOT)/.venv/bin/python
+WASM_VENV  := $(ROOT)/.venv-wasm
+WASM_PY    := $(WASM_VENV)/bin/python
+WASM_TEST_VENV := $(ROOT)/.venv-pyodide-test
 ifeq ($(PLATFORM),macos)
   BUILD_DIR := $(ROOT)/build/dev
   STAGE_DIR := $(ROOT)/stage-mac
 else ifeq ($(PLATFORM),windows)
   BUILD_DIR := $(ROOT)/build-win
   STAGE_DIR := $(ROOT)/stage-win
+else ifeq ($(PLATFORM),wasm)
+  BUILD_DIR := $(ROOT)/build-wasm
+  STAGE_DIR := $(ROOT)/stage-wasm
 else
   BUILD_DIR := $(ROOT)/build-ml
   STAGE_DIR := $(ROOT)/stage-ml
@@ -163,6 +179,14 @@ ifeq ($(PLATFORM),linux)
 	@# 0.12.18 in the manylinux image; both have -c/--clear).
 	$(CONTAINER) "cd /work && UV_PROJECT_ENVIRONMENT=/work/.venv-ml uv venv --clear -p $(ML_SYSPY) /work/.venv-ml \
 	    && UV_PROJECT_ENVIRONMENT=/work/.venv-ml uv sync --no-install-project"
+else ifeq ($(PLATFORM),wasm)
+	cd $(ROOT) && uv venv --clear -p $(PY_VERSION) $(WASM_VENV)
+	cd $(ROOT) && UV_PROJECT_ENVIRONMENT=$(WASM_VENV) uv sync --no-install-project --group dev --group wasm
+	bash -c 'set -euo pipefail; NANOCCT_WASM_ENV_ONLY=1 source "$(DEPS)/wasm-env.sh"; \
+	    pyodide xbuildenv install "$$PYODIDE_XBUILDENV_VERSION"; \
+	    pyodide xbuildenv install-emscripten; \
+	    unset NANOCCT_WASM_ENV_ONLY; source "$(DEPS)/wasm-env.sh"; \
+	    embuilder build libdlmalloc libcompiler_rt-legacysjlj libc++-legacyexcept libc++abi-legacyexcept libunwind-legacyexcept --pic'
 else
 	cd $(ROOT) && uv venv --clear -p $(PY_VERSION)
 	@# --no-install-project: `uv sync` would build nanocct itself, which needs generated sources that do not exist
@@ -180,20 +204,32 @@ endif
 # `make deps` builds them in the order OCCT needs: FreeType and RapidJSON first, then OCCT against both.
 
 clean_occt:
+ifeq ($(PLATFORM),wasm)
+	rm -rf $(DEPS)/occt-build-wasm $(DEPS)/occt-wasm
+else
 	rm -rf $(DEPS)/occt-build $(DEPS)/occt $(DEPS)/occt-build.log
 ifeq ($(PLATFORM),linux)
 	rm -rf $(DEPS)/occt-build-ml $(DEPS)/occt-manylinux
 endif
+endif
 
 clean_freetype:
+ifeq ($(PLATFORM),wasm)
+	rm -rf $(DEPS)/freetype-build-wasm $(DEPS)/freetype-wasm
+else
 	rm -rf $(DEPS)/freetype-build $(DEPS)/freetype
 ifeq ($(PLATFORM),linux)
 	rm -rf $(DEPS)/freetype-build-ml $(DEPS)/freetype-ml
 endif
+endif
 
 clean_freeimage:
+ifeq ($(PLATFORM),wasm)
+	rm -rf $(DEPS)/freeimage-build-wasm $(DEPS)/freeimage-wasm
+else
 	rm -rf $(DEPS)/freeimage-build $(DEPS)/freeimage
 	rm -rf $(DEPS)/freeimage-build-ml $(DEPS)/freeimage-ml
+endif
 
 clean_rapidjson:
 	rm -rf $(DEPS)/rapidjson $(DEPS)/rapidjson-src $(DEPS)/rapidjson-1.1.0.tar.gz
@@ -229,6 +265,8 @@ ifeq ($(PLATFORM),macos)
 	$(RUN_SH) $(DEPS)/build-freetype-macos.sh
 else ifeq ($(PLATFORM),windows)
 	$(RUN_SH) $(DEPS)/build-freetype-windows.sh
+else ifeq ($(PLATFORM),wasm)
+	$(RUN_SH) $(DEPS)/build-freetype-wasm.sh
 else
 	$(RUN_SH) $(DEPS)/build-freetype-manylinux.sh
 endif
@@ -239,6 +277,8 @@ ifeq ($(PLATFORM),macos)
 	$(RUN_SH) $(DEPS)/build-freeimage-macos.sh
 else ifeq ($(PLATFORM),windows)
 	$(RUN_SH) $(DEPS)/build-freeimage-windows.sh
+else ifeq ($(PLATFORM),wasm)
+	$(RUN_SH) $(DEPS)/build-freeimage-wasm.sh
 else
 	$(RUN_SH) $(DEPS)/build-freeimage-manylinux.sh
 endif
@@ -254,6 +294,10 @@ else ifeq ($(PLATFORM),windows)
 	@test -d $(DEPS)/freetype || { echo "run 'make freetype' first"; exit 1; }
 	@test -d $(DEPS)/freeimage || { echo "run 'make freeimage' first"; exit 1; }
 	$(RUN_SH) $(DEPS)/build-occt-windows.sh
+else ifeq ($(PLATFORM),wasm)
+	@test -d $(DEPS)/freetype-wasm || { echo "run 'make PLATFORM=wasm freetype' first"; exit 1; }
+	@test -d $(DEPS)/freeimage-wasm || { echo "run 'make PLATFORM=wasm freeimage' first"; exit 1; }
+	$(RUN_SH) $(DEPS)/build-occt-wasm.sh
 else
 	@# On the host, not through $(CONTAINER): the script starts its own container (as build-freetype-manylinux.sh
 	@# does). Run through run-manylinux.sh it would be docker inside docker -- "docker: command not found",
@@ -323,6 +367,10 @@ ifeq ($(PLATFORM),macos)
 	cd $(ROOT) && $(PY) -m generator $(TK_FLAGS)
 else ifeq ($(PLATFORM),windows)
 	cd $(ROOT) && "$(WIN_PY)" -m generator $(TK_FLAGS)
+else ifeq ($(PLATFORM),wasm)
+	bash -c 'set -euo pipefail; source "$(DEPS)/wasm-env.sh"; cd "$(ROOT)"; \
+	    NANOCCT_CLANG_ARGS="$$NANOCCT_WASM_CLANG_ARGS" "$(WASM_PY)" -m generator \
+	        --occt "$(DEPS)/occt-wasm" --occt-src "$(DEPS)/occt-src" --target-platform Emscripten $(TK_FLAGS)'
 else
 	$(CONTAINER) "$(ML_PY) -m generator --occt /work/deps/occt-manylinux --occt-src /work/deps/occt-src $(TK_FLAGS)"
 endif
@@ -363,6 +411,23 @@ ifeq ($(PLATFORM),macos)
 else ifeq ($(PLATFORM),windows)
 	cd $(ROOT) && $(RUN_SH) ./deps/build-nanocct-windows.sh
 	$(RUN_SH) $(DEPS)/stage.sh $(BUILD_DIR) $(STAGE_DIR)
+else ifeq ($(PLATFORM),wasm)
+	bash -c 'set -euo pipefail; source "$(DEPS)/wasm-env.sh"; cd "$(ROOT)"; \
+	    cmake -S . -B "$(BUILD_DIR)" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+	        -DCMAKE_TOOLCHAIN_FILE="$$PYODIDE_CMAKE_TOOLCHAIN" \
+	        -DPython_EXECUTABLE="$(WASM_PY)" \
+	        -DPython_INCLUDE_DIR="$$PYODIDE_PYTHON_INCLUDE" \
+	        -DPython_SOABI="cpython-$(subst .,,$(PY_VERSION))-wasm32-emscripten" \
+	        -DPython_SOSABI="abi3" \
+	        -DCMAKE_SHARED_MODULE_SUFFIX=".so" \
+	        -DCMAKE_FIND_ROOT_PATH="$(DEPS)/occt-wasm;$(DEPS)/freeimage-wasm;$(DEPS)/freetype-wasm" \
+	        -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+	        -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+	        -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+	        -DNANOCCT_OCCT_DIR="$(DEPS)/occt-wasm" \
+	        -DNANOCCT_RAPIDJSON_DIR="$(DEPS)/rapidjson/include"; \
+	    cmake --build "$(BUILD_DIR)" $(if $(NINJA_JOBS),--parallel $(NINJA_JOBS))'
+	$(RUN_SH) $(DEPS)/stage.sh $(BUILD_DIR) $(STAGE_DIR)
 else
 	$(CONTAINER) "cmake -S /work -B /work/build-ml -G Ninja -DCMAKE_BUILD_TYPE=Release \
 	    -DPython_EXECUTABLE=$(ML_PY) -DNANOCCT_OCCT_DIR=/work/deps/occt-manylinux \
@@ -382,6 +447,17 @@ ifeq ($(PLATFORM),macos)
 	$(RUN_SH) $(DEPS)/stage.sh $(BUILD_DIR) $(STAGE_DIR)          # the stubs are part of the staged tree
 else ifeq ($(PLATFORM),windows)
 	cd $(ROOT) && PYTHONPATH="$(STAGE_DIR)" "$(WIN_PY)" -m generator.stubs
+	$(RUN_SH) $(DEPS)/stage.sh $(BUILD_DIR) $(STAGE_DIR)
+else ifeq ($(PLATFORM),wasm)
+	bash -c 'set -euo pipefail; source "$(DEPS)/wasm-env.sh"; cd "$(ROOT)"; \
+	    tmp="$$(mktemp -d)"; trap "rm -rf \"$$tmp\"" EXIT; mkdir -p "$$tmp/repaired"; \
+	    "$(WASM_PY)" -m generator.wheel "$(STAGE_DIR)" "$$tmp/raw" "pyemscripten_$${PYEMSCRIPTEN_PLATFORM_VERSION}_wasm32"; \
+	    "$(WASM_PY)" -c "import glob, sys; from auditwheel_emscripten import repair; repair(glob.glob(sys.argv[1])[0], [sys.argv[2], sys.argv[3]], sys.argv[4], modify_rpath=True, mangle=True)" \
+	        "$$tmp/raw/nanocct-*.whl" "$(DEPS)/occt-wasm/lib" "$(DEPS)/freeimage-wasm/lib" "$$tmp/repaired"; \
+	    rm -rf "$(ROOT)/.venv-pyodide-stubs"; \
+	    pyodide venv "$(ROOT)/.venv-pyodide-stubs"; \
+	    "$(ROOT)/.venv-pyodide-stubs/bin/pip" install -q "$$tmp"/repaired/nanocct-*.whl; \
+	    "$(WASM_PY)" -m generator.stubs --python "$(ROOT)/.venv-pyodide-stubs/bin/python" --batch-size 40'
 	$(RUN_SH) $(DEPS)/stage.sh $(BUILD_DIR) $(STAGE_DIR)
 else
 	$(CONTAINER) "cd /work && PYTHONPATH=/work/stage-ml $(ML_PY) -m generator.stubs"
@@ -410,6 +486,12 @@ else ifeq ($(PLATFORM),windows)
 	cd $(ROOT) && uv venv -q --clear -p $(PY_VERSION) $(TEST_VENV) \
 	    && uv pip install -q --python "$(TEST_VENV)/Scripts/python.exe" --group dev $(DIST_DIR)/nanocct-*.whl
 	cd $(ROOT) && "$(TEST_VENV)/Scripts/python.exe" tools/pytest_leakcheck.py tests -rs -p no:cacheprovider
+else ifeq ($(PLATFORM),wasm)
+	bash -c 'set -euo pipefail; source "$(DEPS)/wasm-env.sh"; cd "$(ROOT)"; \
+	    rm -rf "$(WASM_TEST_VENV)"; \
+	    pyodide venv "$(WASM_TEST_VENV)"; \
+	    "$(WASM_TEST_VENV)/bin/pip" install -q "$(DIST_DIR)"/nanocct-*.whl pytest numpy packaging typing-extensions; \
+	    "$(WASM_PY)" tools/pytest_leakcheck.py --python "$(WASM_TEST_VENV)/bin/python" tests -rs -p no:cacheprovider'
 else
 	$(CONTAINER) "cd /work && uv venv -q --clear -p $(ML_SYSPY) /work/.venv-test-ml \
 	    && uv pip install -q --python /work/.venv-test-ml/bin/python --group dev /work/dist/nanocct-*.whl \
@@ -450,6 +532,9 @@ ifeq ($(PLATFORM),macos)
 	cd $(ROOT) && $(PY) -m generator.wheel $(STAGE_DIR) $(RAW_DIR) macosx_11_0_$(shell uname -m)
 else ifeq ($(PLATFORM),windows)
 	cd $(ROOT) && "$(WIN_PY)" -m generator.wheel "$(STAGE_DIR)" "$(RAW_DIR)" win_amd64
+else ifeq ($(PLATFORM),wasm)
+	bash -c 'set -euo pipefail; source "$(DEPS)/wasm-env.sh"; cd "$(ROOT)"; \
+	    "$(WASM_PY)" -m generator.wheel "$(STAGE_DIR)" "$(RAW_DIR)" "pyemscripten_$${PYEMSCRIPTEN_PLATFORM_VERSION}_wasm32"'
 else
 	$(CONTAINER) "cd /work && $(ML_PY) -m generator.wheel /work/stage-ml /work/dist/unrepaired linux_$(shell uname -m)"
 endif
@@ -472,6 +557,11 @@ else ifeq ($(PLATFORM),windows)
 	crt="$$($(RUN_SH) $(DEPS)/vc-redist-crt.sh)" && cd $(ROOT) \
 	    && "$(WIN_PY)" -m delvewheel repair --add-path "$$crt;$(OCCT_BIN_WIN);$(FREEIMAGE_BIN_WIN)" -w $(DIST_DIR) $(RAW_DIR)/*.whl \
 	    && "$(WIN_PY)" tools/check_vc_runtime.py "$$crt" $(DIST_DIR)/nanocct-*.whl
+else ifeq ($(PLATFORM),wasm)
+	bash -c 'set -euo pipefail; source "$(DEPS)/wasm-env.sh"; cd "$(ROOT)"; mkdir -p "$(DIST_DIR)"; \
+	    "$(WASM_PY)" -c "import glob, sys; from auditwheel_emscripten import repair; repair(glob.glob(sys.argv[1])[0], [sys.argv[2], sys.argv[3]], sys.argv[4], modify_rpath=True, mangle=True)" \
+	        "$(RAW_DIR)/nanocct-*.whl" "$(DEPS)/occt-wasm/lib" "$(DEPS)/freeimage-wasm/lib" "$(DIST_DIR)"; \
+	    pyodide auditwheel show "$(DIST_DIR)"/nanocct-*.whl'
 else
 	@# LD_LIBRARY_PATH for the same reason: the OCCT .so files name each other by SONAME and carry no RUNPATH.
 	$(CONTAINER) "LD_LIBRARY_PATH=/work/deps/occt-manylinux/lib auditwheel repair \

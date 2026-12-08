@@ -33,6 +33,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wasm cannot spawn child processes")
+
 ROOT = Path(__file__).parents[1]
 ENV = {**os.environ, "MallocScribble": "1", "MALLOC_PERTURB_": "85"}
 if "ASAN_OPTIONS" not in os.environ:

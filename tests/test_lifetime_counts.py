@@ -12,6 +12,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parents[1]
 CPP = ROOT / "src" / "cpp"
 
@@ -140,6 +142,8 @@ PINNED: dict[str, dict[str, int]] = {
 
 
 def test_the_lifetime_rules_touch_what_they_did():
+    if sys.platform == "emscripten" and "emscripten" not in PINNED:
+        pytest.skip("emscripten counts not yet pinned (adopt from full 45-toolkit build)")
     found = counts()
     pinned = PINNED[sys.platform]
     table = "\n".join(f"  {rule:48} pinned {pinned.get(rule, '-'):>6}  found {found[rule]:>6}" for rule in found)

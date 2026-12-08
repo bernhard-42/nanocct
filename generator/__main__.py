@@ -359,10 +359,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--out", type=Path, default=ROOT / "src")
     ap.add_argument("--allow-rehoming", action="store_true",
                     help="let an incremental run bind an instantiation that an earlier, not regenerated toolkit might own in a clean run")
+    ap.add_argument("--target-platform", default=None,
+                    help="target platform.system() name for cross-generation (e.g. Emscripten; default: host platform)")
     args = ap.parse_args(argv)
 
     print(configure_libclang(), file=sys.stderr)
-    tree = load_tree(args.occt_src, args.occt)
+    this_platform = args.target_platform or platform.system()    # overrides.toml [platform]
+    tree = load_tree(args.occt_src, args.occt, target_platform=this_platform)
     cpp_root = args.out / "cpp"
     # R-PRIVATE-HEADER: before any parse -- every header that includes one of them is parsed with it
     private = copy_private_headers(tree, cpp_root / "occt-private")
@@ -394,7 +397,6 @@ def main(argv: list[str]) -> int:
     py_root.mkdir(parents=True, exist_ok=True)
     parsed: list[tuple[str, list]] = []
     symbols_skipped: set[str] = set()   # the R-UNDEFINED skip reason, reported once per run
-    this_platform = platform.system()    # overrides.toml [platform]
     timing = {"parse": 0.0, "emit": 0.0}   # wall time in the two phases, reported at the end
     per_toolkit: dict[str, dict[str, float]] = {}    # toolkit -> {"parse": s, "emit": s}, printed at the end
     selected: list[tuple[str, list]] = []            # (toolkit, packages) in parse order, the order ownership follows
@@ -427,7 +429,7 @@ def main(argv: list[str]) -> int:
         state = {"noncopyable": set(), "derives": {}, "ancestors": {}}
         elsewhere = _known_elsewhere_sets(selected, {}, known)      # round 1: the manifest alone
         rounds = 0
-        with mp.Pool(jobs, initializer=_parallel.init, initargs=(tree.src, tree.install, tree.private_dir)) as pool:
+        with mp.Pool(jobs, initializer=_parallel.init, initargs=(tree.src, tree.install, tree.private_dir, this_platform)) as pool:
             while True:
                 rounds += 1
                 merged = {"noncopyable": set(state["noncopyable"]), "derives": dict(state["derives"]), "ancestors": dict(state["ancestors"])}
@@ -619,7 +621,7 @@ def main(argv: list[str]) -> int:
         t0 = time.perf_counter()
         with mp.Pool(jobs, initializer=_parallel.init_emit,
                      initargs=(tree.src, tree.install, known, templates, paths,
-                               _topo(tree, generated_toolkits), bases, kept_classes, tree.private_dir)) as pool:
+                               _topo(tree, generated_toolkits), bases, kept_classes, tree.private_dir, this_platform)) as pool:
             for tk_name, pkg_name, text, rep, inc, skip, dt in pool.imap_unordered(_parallel.emit_one, todo_e, chunksize=1):
                 emitted[(tk_name, pkg_name)] = (text, rep, inc, skip)
                 per_toolkit.setdefault(tk_name, {"parse": 0.0, "emit": 0.0})["emit"] += dt

@@ -45,10 +45,10 @@ def jobs_from_env(n_items: int) -> tuple[int, str]:
 _TREE = None
 
 
-def init(src: Path, install: Path, private_dir: Path | None = None) -> None:
+def init(src: Path, install: Path, private_dir: Path | None = None, target_platform: str | None = None) -> None:
     global _TREE
     configure_libclang()
-    _TREE = load_tree(src, install)
+    _TREE = load_tree(src, install, target_platform=target_platform)
     _TREE.private_dir = private_dir          # R-PRIVATE-HEADER: copied by the driver before the pool starts
 
 
@@ -69,10 +69,10 @@ def parse_one(job):
 _EMIT = {}
 
 
-def init_emit(src, install, known, templates, paths, toolkit_order, bases, kept, private_dir=None):
+def init_emit(src, install, known, templates, paths, toolkit_order, bases, kept, private_dir=None, target_platform=None):
     global _TREE
     configure_libclang()
-    _TREE = load_tree(src, install)
+    _TREE = load_tree(src, install, target_platform=target_platform)
     _TREE.private_dir = private_dir
     from .parse import clang_args, include_prelude
     cargs = clang_args(_TREE)
