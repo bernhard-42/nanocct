@@ -146,9 +146,9 @@ jobs:
           if [ "$RUNNER_OS" != "Linux" ]; then ninja --version; fi
           if [ "$RUNNER_OS" = "Windows" ]; then command -v shasum; fi
 
-      # ---- PyEmscripten toolchain (needed before make deps) --------------------------------------------------------
-      # On PLATFORM=wasm, `make PLATFORM=wasm deps` cross-compiles with emsdk from deps/xbuildenv, so `make env`
-      # runs before `make deps` (with deps/xbuildenv cached across runs).
+      # ---- build environment ---------------------------------------------------------------------------------------
+      # Every platform creates its own venv before `make deps` (on PLATFORM=wasm, `make deps` cross-compiles with emsdk
+      # from deps/xbuildenv, which is cached across runs).
       - name: (PyEmscripten) Restore xbuildenv cache
         if: matrix.platform == 'pyemscripten-wasm32'
         id: xbuildenv
@@ -157,8 +157,7 @@ jobs:
           path: deps/xbuildenv
           key: xbuildenv-${{ runner.arch }}-v${{ env.DEPS_CACHE_VERSION }}-${{ hashFiles('deps/wasm-env.sh', 'pyproject.toml') }}
 
-      - name: (PyEmscripten) make env
-        if: matrix.platform == 'pyemscripten-wasm32'
+      - name: make env
         run: make ${{ matrix.make_flags }} env
 
       - name: (PyEmscripten) Save xbuildenv cache
@@ -223,10 +222,6 @@ jobs:
             src/nanocct
           key: nanocct-build-${{ matrix.platform }}-${{ steps.inputs.outputs.hash }}
 
-      - name: make env
-        if: matrix.platform != 'pyemscripten-wasm32'
-        run: make env
-
       - name: make generate
         if: steps.build.outputs.cache-hit != 'true'
         run: make ${{ matrix.make_flags }} generate
@@ -268,151 +263,20 @@ jobs:
       # The third-party suites of nanocct-tests (OCCT's GTests in Python, build123d at a pinned commit) against the wheel
       # just built: it goes into their wheels/ (else PyPI's release would be tested). nanocct-tests at the head of its
       # main, the log names the commit; the packages it installs from PyPI are listed by its `make env`. Before the
-      # wheel cache, like the tests above. Host-only for now (nanocct-tests invokes native uv/Python).
+      # wheel cache, like the tests above. On PyEmscripten, tools/run_wasm_nanocct_tests.py runs both suites inside the
+      # Pyodide venv created by `make PLATFORM=wasm test`.
       - name: make tests (nanocct-tests)
-        if: matrix.platform != 'pyemscripten-wasm32'
         run: |
           third="$(cd .. && pwd)/third-party"
           git clone --depth 1 https://github.com/bernhard-42/nanocct-tests.git "$third/nanocct-tests"
           echo "nanocct-tests $(git -C "$third/nanocct-tests" rev-parse HEAD)"
-          mkdir -p "$third/nanocct-tests/wheels"
-          cp dist/nanocct-*.whl "$third/nanocct-tests/wheels/"
-          make -C "$third/nanocct-tests" tests
-
-      # OCCT's GTests in Python (nanocct-tests/tests/, pure Python + nanocct + numpy + pytest) run inside the
-      # Pyodide venv created by `make PLATFORM=wasm test`, checked for nanobind exit leaks.
-      - name: make occt-tests (nanocct-tests)
-        if: matrix.platform == 'pyemscripten-wasm32'
-        run: |
-          source deps/wasm-env.sh
-          root="$PWD"
-          third="$(cd .. && pwd)/third-party"
-          git clone --depth 1 https://github.com/bernhard-42/nanocct-tests.git "$third/nanocct-tests"
-          echo "nanocct-tests $(git -C "$third/nanocct-tests" rev-parse HEAD)"
-          cd "$third/nanocct-tests"
-          "$root/.venv-wasm/bin/python" "$root/tools/pytest_leakcheck.py" \
-              --python "$root/.venv-pyodide-test/bin/python" tests
-
-      # build123d's test suite (nanocct-tests' patched build123d + ocpsvg + ocp_gordon) inside the Pyodide venv:
-      # - lib3mf-OCP.wasm provides the pyemscripten lib3mf wheel with zero OCP dependency (verified below);
-      # - the 2 STEP files used by tests/test_importers.py are pre-fetched on the host into tempdir (shared via NODEFS);
-      # - wasm_subprocess_shim runs test_examples.py / test_docs_examples.py / test_example_modes.py's
-      #   `subprocess.run([sys.executable, "-c", ...])` calls in-process since Emscripten cannot fork/exec;
-      # - --benchmark-disable runs each benchmark test once for correctness without multi-round timing loops;
-      # - isolated_between_threads (2 pthread tests in test_build_scope.py) is deselected (Pyodide has no pthreads);
-      # - test_jupyter.py and test_vtk_poly_data.py self-skip via pytest.importorskip("vtk").
-      - name: make build123d-tests (nanocct-tests)
-        if: matrix.platform == 'pyemscripten-wasm32'
-        run: |
-          source deps/wasm-env.sh
-          root="$PWD"
-          third="$(cd .. && pwd)/third-party"
-          if [ ! -d "$third/nanocct-tests/.git" ]; then
-            git clone --depth 1 https://github.com/bernhard-42/nanocct-tests.git "$third/nanocct-tests"
+          if [ "${{ matrix.platform }}" = "pyemscripten-wasm32" ]; then
+            .venv-wasm/bin/python tools/run_wasm_nanocct_tests.py "$third/nanocct-tests"
+          else
+            mkdir -p "$third/nanocct-tests/wheels"
+            cp dist/nanocct-*.whl "$third/nanocct-tests/wheels/"
+            make -C "$third/nanocct-tests" tests
           fi
-          make -C "$third/nanocct-tests" sources/build123d/.patched sources/ports/.patched
-          "$root/.venv-pyodide-test/bin/pip" install -q \
-              lib3mf-OCP.wasm typing-extensions numpy scipy svgpathtools anytree ezdxf \
-              fonttools ipython svgelements trianglesolver "webcolors~=24.8.0" requests \
-              "bd_materials>=0.2.5" "threejs-materials>=1.2.1,<1.3.0" \
-              "ocp-viewer-core[cli]>=1.2.0,<1.3.0" pytest-benchmark setuptools wheel
-          "$root/.venv-pyodide-test/bin/pip" install -q --no-deps --no-build-isolation \
-              "$third/nanocct-tests/sources/ports"/ocpsvg-* \
-              "$third/nanocct-tests/sources/ports"/ocp_gordon-* \
-              -e "$third/nanocct-tests/sources/build123d"
-          "$root/.venv-pyodide-test/bin/python" -c \
-              'import importlib.util, sys; sys.exit("OCP is importable" if importlib.util.find_spec("OCP") is not None else 0)'
-          python3 - <<'EOF'
-          import io, tempfile, urllib.request, zipfile
-          from pathlib import Path
-          tmp = Path(tempfile.gettempdir())
-          def fetch(url: str) -> bytes:
-              req = urllib.request.Request(url, headers={"User-Agent": "build123d test suite"})
-              with urllib.request.urlopen(req, timeout=60) as resp:
-                  return resp.read()
-          stp1 = tmp / "as1-oc-214.stp"
-          if not stp1.exists():
-              stp1.write_bytes(fetch("https://raw.githubusercontent.com/tpaviot/pythonocc-demos/master/assets/models/as1-oc-214.stp"))
-          stp2 = tmp / "NIST-PMI-STEP-Files" / "nist_ctc_02_asme1_ap242-e2.stp"
-          if not stp2.exists():
-              stp2.parent.mkdir(parents=True, exist_ok=True)
-              with zipfile.ZipFile(io.BytesIO(fetch("https://www.nist.gov/system/files/documents/noindex/2024/06/19/NIST-PMI-STEP-Files.zip"))) as zf:
-                  stp2.write_bytes(zf.read("NIST-PMI-STEP-Files/nist_ctc_02_asme1_ap242-e2.stp"))
-          EOF
-          cat <<'EOF' > "$third/wasm_subprocess_shim.py"
-          import contextlib
-          import gc
-          import io
-          import os
-          import subprocess
-          import sys
-          import tempfile
-          import traceback
-
-          _ORIG_RUN = subprocess.run
-          _MOCK_KEYS = ("ocp_viewer", "ocp_vscode", "tcv_screenshots")
-          _TMP_ROOT = os.path.realpath(tempfile.gettempdir())
-
-          def _wasm_run(cmd, *args, **kwargs):
-              if not (isinstance(cmd, (list, tuple)) and len(cmd) >= 3 and cmd[0] == sys.executable and cmd[1] == "-c"):
-                  return _ORIG_RUN(cmd, *args, **kwargs)
-              code = cmd[2]
-              cwd = kwargs.get("cwd")
-              text = bool(kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding"))
-              old_cwd = os.getcwd()
-              old_argv = sys.argv[:]
-              old_path = sys.path[:]
-              old_mocks = {k: sys.modules.get(k) for k in _MOCK_KEYS}
-              before_mods = set(sys.modules)
-              out = io.StringIO()
-              err = io.StringIO()
-              ns = {"__name__": "__main__"}
-              rc = 0
-              try:
-                  sys.argv = ["-c", *cmd[3:]]
-                  if cwd is not None:
-                      os.chdir(cwd)
-                  if "" not in sys.path[:1]:
-                      sys.path.insert(0, "")
-                  with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                      exec(compile(code, "<string>", "exec"), ns)
-              except SystemExit as exc:
-                  rc = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
-              except BaseException:
-                  traceback.print_exc(file=err)
-                  rc = 1
-              finally:
-                  ns.clear()
-                  os.chdir(old_cwd)
-                  sys.argv[:] = old_argv
-                  sys.path[:] = old_path
-                  for k, v in old_mocks.items():
-                      if v is None:
-                          sys.modules.pop(k, None)
-                      else:
-                          sys.modules[k] = v
-                  for name in list(set(sys.modules) - before_mods):
-                      mod = sys.modules.get(name)
-                      mod_file = getattr(mod, "__file__", None)
-                      if mod_file:
-                          rp = os.path.realpath(mod_file)
-                          if rp.startswith(_TMP_ROOT) or "/examples/" in rp or "/docs/" in rp:
-                              sys.modules.pop(name, None)
-                  gc.collect()
-              stdout_val = out.getvalue() if text else out.getvalue().encode("utf-8")
-              stderr_val = err.getvalue() if text else err.getvalue().encode("utf-8")
-              if kwargs.get("check") and rc != 0:
-                  raise subprocess.CalledProcessError(rc, cmd, output=stdout_val, stderr=stderr_val)
-              return subprocess.CompletedProcess(cmd, rc, stdout=stdout_val, stderr=stderr_val)
-
-          def pytest_configure(config):
-              if sys.platform == "emscripten":
-                  subprocess.run = _wasm_run
-          EOF
-          cd "$third/nanocct-tests/sources/build123d"
-          PYTHONPATH="$third" "$root/.venv-pyodide-test/bin/python" -m pytest \
-              -c pyproject.toml -p wasm_subprocess_shim -rs \
-              --benchmark-disable -k "not isolated_between_threads"
 
       # No compact unwind entry of the x86_64 wheel may read a function's frame size from the wrong bytes: a C++ exception
       # unwinding through it would crash the process (deps/build-occt-macos.sh, tools/check_compact_unwind.py). Before
