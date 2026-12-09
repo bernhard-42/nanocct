@@ -143,8 +143,6 @@ PINNED: dict[str, dict[str, int]] = {
 
 def test_the_lifetime_rules_touch_what_they_did():
     if sys.platform == "emscripten" and "emscripten" not in PINNED:
-        table = "\n".join(f'        "{rule}": {n},' for rule, n in counts().items())
-        print(f'\n    "emscripten": {{\n{table}\n    }},\n', file=sys.__stderr__, flush=True)
         pytest.skip("emscripten counts not yet pinned (adopt from full 45-toolkit build)")
     found = counts()
     pinned = PINNED[sys.platform]

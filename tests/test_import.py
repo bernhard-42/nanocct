@@ -39,7 +39,7 @@ def _packages() -> dict[str, str]:
 
 def _import(statement: str) -> subprocess.CompletedProcess:
     """One import in a fresh interpreter: a registration failure aborts the process rather than raising."""
-    return subprocess.run([PYTHON, "-c", statement], capture_output=True, text=True, cwd=ROOT)
+    return subprocess.run([PYTHON, "-c", statement], capture_output=True, text=True, cwd=ROOT, timeout=300)
 
 
 def _first_failure(results: dict[str, subprocess.CompletedProcess]) -> str:
@@ -64,12 +64,11 @@ def test_every_toolkit_module_imports_on_its_own():
 
 # Walks a toolkit module's packages (and their classes, three levels deep) and returns {member: raw NCollection spellings}
 # found in its signatures. nanobind renders a signature when it is read, naming an unregistered type by its C++ spelling.
-_RAW_NCOLLECTION = r"""
+_SCAN_HELPER = r"""
 import importlib, json, re, sys, types
-ext = importlib.import_module("nanocct._" + sys.argv[1])
 def raw(text):
     return sorted(set(re.findall(r"\bNCollection_\w+<", text)))
-def scan():
+def scan(ext, tk):
     found = {}
     def walk(obj, path, depth):
         for name, attr in list(vars(obj).items()):
@@ -81,12 +80,18 @@ def scan():
             elif depth < 3 and (isinstance(attr, types.ModuleType) and depth == 0      # the packages (nanocct.TDataStd)
                                 or isinstance(attr, type) and attr.__module__.startswith("nanocct") and not name.startswith("_")):
                 walk(attr, path + "." + name, depth + 1)
-    walk(ext, sys.argv[1], 0)
-    return found
-alone = scan()
+    walk(ext, tk, 0)
+    return sorted(found)
+"""
+
+_SCAN_ALONE = _SCAN_HELPER + """
+tk = sys.argv[1]
+print(json.dumps(scan(importlib.import_module("nanocct._" + tk), tk)))
+"""
+
+_SCAN_ALL = _SCAN_HELPER + """
 import nanocct.all  # noqa: F401  -- every toolkit: whatever resolves now was only missing its owner
-everything = scan()
-print(json.dumps(sorted(m for m in alone if m not in everything)))
+print(json.dumps({tk: scan(importlib.import_module("nanocct._" + tk), tk) for tk in sys.argv[1:]}))
 """
 
 
@@ -97,22 +102,48 @@ def test_a_toolkit_imported_alone_resolves_the_instantiations_it_uses():
     convert function return value" (TKGeomBase binds NCollection_List<double>): 63 members in 10 toolkits, found by the
     final review (2026-09-30), fixed by the instantiation edges of _base_import_edges. A member whose signature names an
     NCollection type raw when its toolkit is imported alone, but not once every toolkit is, lacks such an edge."""
+    toolkits = _toolkits()
+    all_proc = subprocess.run([PYTHON, "-c", _SCAN_ALL, *toolkits], capture_output=True, text=True, cwd=ROOT, timeout=300)
+    assert all_proc.returncode == 0, all_proc.stderr
+    everything = json.loads(all_proc.stdout)
     workers = min(os.cpu_count() or 4, 8) if PYTHON != sys.executable else 8
     with ThreadPoolExecutor(workers) as pool:
-        futures = {tk: pool.submit(subprocess.run, [PYTHON, "-c", _RAW_NCOLLECTION, tk], capture_output=True,
-                                   text=True, cwd=ROOT) for tk in _toolkits()}
+        futures = {tk: pool.submit(subprocess.run, [PYTHON, "-c", _SCAN_ALONE, tk], capture_output=True,
+                                   text=True, cwd=ROOT, timeout=300) for tk in toolkits}
         results = {tk: f.result() for tk, f in futures.items()}
     assert all(r.returncode == 0 for r in results.values()), _first_failure(results)
-    missing = {tk: json.loads(r.stdout) for tk, r in results.items() if json.loads(r.stdout) != []}
+    missing = {tk: sorted(set(json.loads(r.stdout)) - set(everything[tk]))
+               for tk, r in results.items()}
+    missing = {tk: m for tk, m in missing.items() if m}
     assert missing == {}, "members whose instantiation's owner toolkit is not imported:\n" + "\n".join(
         f"{tk}: {len(m)}, e.g. {m[:3]}" for tk, m in sorted(missing.items()))
+
+
+def _shim_subset(packages: dict[str, str]) -> list[str]:
+    """One representative package shim per toolkit plus every shim with a late R-LINK import (>1 _TK* import)."""
+    seen_tk: set[str] = set()
+    chosen: list[str] = []
+    pkg_root = ROOT / "src" / "nanocct"
+    for pkg, tk in sorted(packages.items()):
+        shim = pkg_root / f"{pkg}.py"
+        if not shim.is_file():
+            shim = pkg_root / pkg / "__init__.py"
+        has_late_import = shim.is_file() and len(set(re.findall(r"nanocct\._TK\w+", shim.read_text(encoding="utf-8")))) > 1
+        if tk not in seen_tk or has_late_import:
+            seen_tk.add(tk)
+            chosen.append(pkg)
+    return chosen
 
 
 def test_every_package_shim_imports_on_its_own():
     """The same for what a user actually writes -- `from nanocct.gp import gp_Pnt` -- including the packages whose
     shim carries a late R-LINK import (TKDE, TKDECascade, TKDEGLTF -> TKXSBase, which they link but cannot import
     while registering)."""
-    results = _run_all({pkg: f"import nanocct.{pkg}" for pkg in _packages()})
+    packages = _packages()
+    # Under cross-target Pyodide (~4s per fresh VM), test one shim per toolkit plus every late-import shim;
+    # test_typing.test_every_stub_member_exists_at_runtime already imports all 354 shims in-process.
+    names = _shim_subset(packages) if PYTHON != sys.executable else list(packages)
+    results = _run_all({pkg: f"import nanocct.{pkg}" for pkg in names})
     assert all(r.returncode == 0 for r in results.values()), "package shims that cannot stand alone:\n" + _first_failure(results)
 
 

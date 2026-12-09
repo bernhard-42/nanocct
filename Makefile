@@ -498,15 +498,21 @@ else ifeq ($(PLATFORM),wasm)
 	        --ignore=tests/test_memory_audit.py --ignore=tests/test_leaks.py \
 	        -k "not test_type_checker_reports_exactly_the_marked_lines and not test_stub_errors_do_not_grow"; \
 	    uv venv -q --clear -p "$(PY_VERSION)" "$(WASM_HOST_TEST_VENV)"; \
-	    uv pip install -q --python "$(WASM_HOST_TEST_VENV)/bin/python" --group dev; \
+	    uv pip install -q --python "$(WASM_HOST_TEST_VENV)/bin/python" --group dev numpy pytest-xdist; \
 	    pyodide_site=$$(echo "$(WASM_TEST_VENV)"/lib/python*/site-packages); \
 	    host_site=$$(echo "$(WASM_HOST_TEST_VENV)"/lib/python*/site-packages); \
 	    cp -a "$$pyodide_site"/nanocct "$$pyodide_site"/nanocct-*.dist-info "$$host_site/"; \
+	    PYTHONUNBUFFERED=1 \
 	    NANOCCT_CLANG_ARGS="$$NANOCCT_WASM_CLANG_ARGS" \
-	    NANOCCT_TEST_PYTHON="$(WASM_TEST_VENV)/bin/python" \
+	    PYODIDE_PYTHON_EXEC="$(WASM_TEST_VENV)/bin/python" \
+	    NANOCCT_TEST_PYTHON="$(ROOT)/tools/pyodide-python" \
 	        "$(WASM_HOST_TEST_VENV)/bin/python" -m pytest -rs -p no:cacheprovider \
-	        tests/test_generator.py tests/test_nanobind_api.py \
-	        tests/test_import.py tests/test_lifetime.py tests/test_memory_audit.py tests/test_leaks.py; \
+	        tests/test_generator.py tests/test_nanobind_api.py tests/test_import.py; \
+	    PYTHONUNBUFFERED=1 \
+	    PYODIDE_PYTHON_EXEC="$(WASM_TEST_VENV)/bin/python" \
+	    NANOCCT_TEST_PYTHON="$(ROOT)/tools/pyodide-python" \
+	        "$(WASM_HOST_TEST_VENV)/bin/python" -m pytest -n auto -rs -p no:cacheprovider \
+	        tests/test_lifetime.py tests/test_memory_audit.py tests/test_leaks.py; \
 	    "$(WASM_HOST_TEST_VENV)/bin/python" -m pytest -rs -p no:cacheprovider \
 	        tests/test_typing.py -k "test_type_checker_reports_exactly_the_marked_lines or test_stub_errors_do_not_grow"'
 else

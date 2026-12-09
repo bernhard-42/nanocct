@@ -306,8 +306,6 @@ def test_the_generated_code_has_the_pinned_counts():
     """This platform's generation produces exactly PINNED[sys.platform]. On a difference the message lists the keys and
     the complete table to adopt -- on purpose, after reading why the number moved."""
     if sys.platform == "emscripten" and "emscripten" not in PINNED:
-        table = "\n".join(f'        "{key}": {n},' for key, n in sorted(counts().items()))
-        print(f'\n    "emscripten": {{\n{table}\n    }},\n', file=sys.__stderr__, flush=True)
         pytest.skip("emscripten counts not yet pinned (adopt from full 45-toolkit build)")
     found = counts()
     pinned = PINNED[sys.platform]

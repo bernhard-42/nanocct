@@ -257,6 +257,23 @@ jobs:
             src/nanocct
           key: ${{ steps.build.outputs.cache-primary-key }}
 
+      - name: Print Emscripten count tables (for pinning)
+        if: matrix.platform == 'pyemscripten-wasm32'
+        run: |
+          PYTHONPATH=tests .venv-wasm/bin/python -c '
+          import test_counts, test_lifetime_counts
+          print("--- test_counts PINNED[emscripten] ---")
+          print("    \"emscripten\": {")
+          for k, v in sorted(test_counts.counts().items()):
+              print(f"        \"{k}\": {v},")
+          print("    },")
+          print("--- test_lifetime_counts PINNED[emscripten] ---")
+          print("    \"emscripten\": {")
+          for k, v in test_lifetime_counts.counts().items():
+              print(f"        \"{k}\": {v},")
+          print("    },")
+          '
+
       - name: make test
         run: make ${{ matrix.make_flags }} test
 

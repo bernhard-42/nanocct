@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${PYODIDE_PYTHON_EXEC:?PYODIDE_PYTHON_EXEC must point to a pyodide venv python}"
+exec node --experimental-wasm-stack-switching "$(dirname "$0")/pyodide_exec.mjs" "$@"
