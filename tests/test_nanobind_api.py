@@ -4,8 +4,14 @@ any nanobind release without notice, and a list kept by hand would go stale. The
 from __future__ import annotations
 
 import re
+import sys
 from collections import Counter
 from pathlib import Path
+
+import pytest
+
+if sys.platform == "emscripten":
+    pytest.skip("nanobind is a host build dependency, not installed inside Pyodide Wasm", allow_module_level=True)
 
 import nanobind
 

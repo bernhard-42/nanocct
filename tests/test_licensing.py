@@ -218,8 +218,12 @@ def _shipped_occt_files_with_a_licence_grant() -> set[str]:
     found: set[str] = set()
     for tk in toolkits:
         toolkit = tree.toolkits[tk]
-        for pkg in toolkit.packages:
-            pkg_dir = OCCT_SRC / "src" / toolkit.module / tk / pkg.name
+        tk_dir = OCCT_SRC / "src" / toolkit.module / tk
+        pkg_file = tk_dir / "PACKAGES.cmake"
+        if not pkg_file.exists():
+            continue
+        for raw_pkg in _cmake_list(pkg_file):
+            pkg_dir = (tk_dir / raw_pkg).resolve()   # TKOpenGles borrows ../TKOpenGl/OpenGl
             files_cmake = pkg_dir / "FILES.cmake"
             if not files_cmake.exists():
                 continue
