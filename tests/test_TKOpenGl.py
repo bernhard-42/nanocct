@@ -61,7 +61,8 @@ def gl_driver(display):
     """The graphic driver every test here renders with. OCCT talks to a window system: X11 on Linux (USE_XLIB=ON, its
     own default; `make test` runs the suite under xvfb-run), CGL on macOS, WGL on Windows. The options are read when a
     window's GL context is created, so they can be set after construction."""
-    driver = OpenGl_GraphicDriver(display)
+    # theToInitialize defaults to True, which calls InitContext() -> eglGetDisplay and aborts in headless Pyodide Node.js
+    driver = OpenGl_GraphicDriver(display, sys.platform != "emscripten")
     driver.ChangeOptions().contextNoAccel = SOFTWARE_GL
     return driver
 
