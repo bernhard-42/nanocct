@@ -2713,3 +2713,46 @@ def test_one_integer_width_never_covers_another():
     assert not _covers(p("unsigned int"), p("int")) and not _covers(p("long long"), p("unsigned long"))
     assert _covers(p("Standard_Size"), p("size_t")) and _covers(p("const Standard_Integer"), p("int"))
     assert _covers(p("double"), p("float")) and not _covers(p("float"), p("double"))
+
+
+def test_std_inline_abi_namespace():
+    """Emscripten's libc++ uses inline ABI namespace `std::__2` (not `std::__1`), so every std namespace check
+    (_std_caster_name, _is_out_param, _is_enum, _unsupported, _stream_kind) must walk up arbitrary `__*` inline
+    namespaces to `std` without mistaking unrelated `__*` namespaces for `std`."""
+    parse.configure_libclang()
+    index = cindex.Index.create()
+    code = """
+    namespace std {
+      inline namespace __2 {
+        template<class A, class B> struct pair {};
+        template<class T> struct optional {};
+        template<class T> struct deque {};
+        template<class C> class basic_ostream {};
+        enum float_round_style { r0 };
+        struct holder { enum mode { m0 }; };
+      }
+    }
+    namespace __other {
+      template<class A, class B> struct pair {};
+    }
+    enum MyEnum { E0 };
+    void f_pair(std::pair<int, int>&);
+    void f_opt(std::optional<MyEnum>);
+    void f_deque(std::deque<int>);
+    void f_enum(std::float_round_style);
+    void f_nested_enum(std::holder::mode);
+    void f_ostream(std::basic_ostream<char>&);
+    void f_other(__other::pair<int, int>&);
+    """
+    tu = index.parse("probe.hxx", args=["-x", "c++", "-std=c++17"], unsaved_files=[("probe.hxx", code)])
+    params = {c.spelling: next(c.get_arguments()).type for c in tu.cursor.get_children() if c.spelling.startswith("f_")}
+
+    assert parse._std_caster_name(params["f_pair"].get_pointee()) == "pair"
+    assert parse._is_out_param(params["f_pair"]) is True
+    assert parse._is_enum(params["f_opt"]) is True
+    assert parse._unsupported(params["f_deque"], allow_out=False) == "std::deque"
+    assert parse._unsupported(params["f_enum"], allow_out=False).startswith("std::float_round_style")
+    assert parse._unsupported(params["f_nested_enum"], allow_out=False).startswith("std::mode")
+    assert parse._stream_kind(params["f_ostream"]) == StreamKind.OUT
+    assert parse._std_caster_name(params["f_other"].get_pointee()) is None
+    assert parse._is_out_param(params["f_other"]) is False

@@ -396,6 +396,17 @@ def _std_elements(t: cindex.Type) -> tuple[tuple[str, str], ...]:
     return tuple(found)
 
 
+def _is_std_namespace(ns: cindex.Cursor | None) -> bool:
+    """True when `ns` is `std` or one of its inline ABI namespaces (libc++'s `__1`/`__2`, libstdc++'s `__cxx11`),
+    walking up through MSVC's `extern "C++"` linkage spec."""
+    while ns is not None and (
+        ns.kind == K.LINKAGE_SPEC
+        or (ns.kind == K.NAMESPACE and ns.spelling.startswith("__"))
+    ):
+        ns = ns.semantic_parent
+    return ns is not None and ns.kind == K.NAMESPACE and ns.spelling == "std"
+
+
 # Binding-Rules.md R-ENUM-ARG (nb::arg(...).noconvert() emitted in emit._args)
 def _is_enum(t: cindex.Type) -> bool:
     """An enum or a std::optional of one, possibly behind const/& (not behind a pointer). The optional too: nanobind's
@@ -406,10 +417,7 @@ def _is_enum(t: cindex.Type) -> bool:
         canon = canon.get_pointee().get_canonical()
     if canon.kind == TK.RECORD and canon.get_num_template_arguments() == 1:
         decl = canon.get_declaration()
-        parent = decl.semantic_parent
-        while parent is not None and parent.kind == K.NAMESPACE and parent.spelling.startswith("__"):   # libc++'s std::__1
-            parent = parent.semantic_parent
-        if decl.spelling == "optional" and parent is not None and parent.kind == K.NAMESPACE and parent.spelling == "std":
+        if decl.spelling == "optional" and _is_std_namespace(decl.semantic_parent):
             return _is_enum(canon.get_template_argument_type(0))
     return canon.kind == TK.ENUM
 
@@ -455,8 +463,7 @@ def _std_caster_name(t: cindex.Type) -> str | None:
     if canon.kind != TK.RECORD:
         return None
     decl = canon.get_declaration()
-    parent = decl.semantic_parent
-    if parent is not None and parent.kind == K.NAMESPACE and parent.spelling in ("std", "__1") and decl.spelling in _STD_PY_NAMES:
+    if _is_std_namespace(decl.semantic_parent) and decl.spelling in _STD_PY_NAMES:
         return decl.spelling
     return None
 
@@ -730,8 +737,7 @@ def _unsupported(t: cindex.Type, allow_out: bool) -> str | None:
             return f"unsupported std type: std::{std_class.group(1)}"
     if base.kind == TK.RECORD:
         decl = base.get_declaration()
-        parent = decl.semantic_parent
-        if parent is not None and parent.kind == K.NAMESPACE and parent.spelling in ("std", "__1"):
+        if _is_std_namespace(decl.semantic_parent):
             if base.get_num_template_arguments() > 0:
                 if decl.spelling not in _STD_TEMPLATES_OK:
                     return f"std::{decl.spelling}"
@@ -757,7 +763,7 @@ def _unsupported(t: cindex.Type, allow_out: bool) -> str | None:
         ns = base.get_declaration().semantic_parent
         while ns is not None and ns.kind != K.NAMESPACE and ns.kind != K.TRANSLATION_UNIT:
             ns = ns.semantic_parent
-        if ns is not None and ns.kind == K.NAMESPACE and ns.spelling in ("std", "__1"):
+        if _is_std_namespace(ns):
             return f"std::{base.get_declaration().spelling} (a standard-library enum, no Python type)"
     if canon.kind == TK.LVALUEREFERENCE and canon.get_pointee().get_canonical().kind == TK.POINTER:
         return "reference to pointer"
@@ -808,16 +814,9 @@ def _stream_kind(t: cindex.Type) -> str:
     decl = pointee.get_canonical().get_declaration()
     if decl.kind == K.NO_DECL_FOUND:
         return ""
-    # The MSVC STL declares its types inside `extern "C++" { }`, so the parent is a LINKAGE_SPEC with an empty
-    # spelling and the namespace sits above it; libc++ instead nests them in the inline namespace __1. Walk up
-    # through both, or every Dump/Write(ostream&) on Windows falls out as "iostream type" (TKCAF alone reported 24,
-    # 2026-09-23).
-    parent = decl.semantic_parent
-    while parent is not None and parent.kind == K.LINKAGE_SPEC:
-        parent = parent.semantic_parent
-    if parent is None or parent.kind != K.NAMESPACE:
-        return ""
-    if not (parent.spelling == "std" or parent.spelling.startswith("__")):
+    # Walk up MSVC's `extern "C++"` linkage spec and libc++'s inline ABI namespaces (`__1`, `__2`), or every
+    # Dump/Write(ostream&) on Windows falls out as "iostream type" (TKCAF alone reported 24, 2026-09-23).
+    if not _is_std_namespace(decl.semantic_parent):
         return ""
     if decl.spelling == "basic_ostream" and not pointee.is_const_qualified():
         return StreamKind.OUT
