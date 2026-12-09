@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PYODIDE_VENV = ROOT / ".venv-pyodide-test"
 PYODIDE_PY = PYODIDE_VENV / "bin" / "python"
 PYODIDE_PIP = PYODIDE_VENV / "bin" / "pip"
+PYODIDE_FAST_PY = ROOT / "tools" / "pyodide-python"
 
 # lib3mf-OCP.wasm provides the cp314-cp314-pyemscripten_2026_0_wasm32 wheel for lib3mf with zero OCP dependency.
 BUILD123D_DEPS = [
@@ -164,7 +165,7 @@ def prefetch_step_files() -> None:
 def _collect_docs_nodeids(b3d_dir: Path, env: dict[str, str]) -> list[str]:
     proc = subprocess.run(
         [
-            str(PYODIDE_PY),
+            str(PYODIDE_FAST_PY),
             "-m",
             "pytest",
             "-c",
@@ -190,9 +191,14 @@ def run_build123d_tests(tests_repo: Path, env: dict[str, str]) -> None:
     prefetch_step_files()
 
     print("=== nanocct-tests: build123d-tests (Pyodide Wasm) ===", flush=True)
-    b3d_env = {**env, "PYTHONPATH": str(ROOT / "tools")}
+    # Run via tools/pyodide-python (pyodide_exec.mjs) rather than Pyodide's default python_cli_entry.mjs:
+    # python_cli_entry.mjs calls sys.modules.clear() before _Py_FinalizeEx() (pyodide#6234), which bypasses
+    # CPython's _PyImport_Cleanup() and leaves nanocct/build123d/copyreg dicts alive past nanobind's Py_AtExit
+    # leak check on rc=0 exits. pyodide_exec.mjs lets CPython finalize normally (keeping real leak detection
+    # intact) and avoids eagerly preloading all 46 nanocct.libs/*.so on every shard startup.
+    b3d_env = {**env, "PYTHONPATH": str(ROOT / "tools"), "PYODIDE_PYTHON_EXEC": str(PYODIDE_PY)}
     base_args = [
-        str(PYODIDE_PY),
+        str(PYODIDE_FAST_PY),
         "-m",
         "pytest",
         "-c",
