@@ -85,6 +85,29 @@ PINNED: dict[str, dict[str, int]] = {
         "report lifetime": 91,
         "report view-guard": 150,
     },
+    "emscripten": {                                # measured 2026-12-09 (ubuntu-24.04-arm, PyEmscripten wasm32; identical to linux)
+        "R-CTOR-KEEP keep_alive": 460,
+        "R-COPY keep_view_arg": 80,
+        "R-METHOD-KEEP slots": 814,
+        "R-KEPT slots on the C++ object": 106,
+        "R-KEPT constructor arguments": 35,
+        "R-KEPT constructor arguments on the C++ object": 31,
+        "R-KEPT classes": 54,
+        "R-RESULT-KEEP / R-OWNER keep_view": 1061,
+        "R-RESULT reference_internal": 712,
+        "R-FIELD pointer fields": 28,
+        "R-VIEW-GUARD wrapped calls": 1102,
+        "R-VIEW-GUARD lambda checks": 107,
+        "R-VIEW-GUARD container fields": 46,
+        "R-VIEW-GUARD iterator views": 23,
+        "R-COPY implicit copies": 4925,
+        "R-COPY implicit copies that keep the original": 528,
+        "R-KEPT implicit copies": 27,
+        "report copy": 314,
+        "report kept": 45,
+        "report lifetime": 91,
+        "report view-guard": 150,
+    },
     "linux": {
         "R-CTOR-KEEP keep_alive": 460,
         "R-COPY keep_view_arg": 80,
@@ -142,8 +165,6 @@ PINNED: dict[str, dict[str, int]] = {
 
 
 def test_the_lifetime_rules_touch_what_they_did():
-    if sys.platform == "emscripten" and "emscripten" not in PINNED:
-        pytest.skip("emscripten counts not yet pinned (adopt from full 45-toolkit build)")
     found = counts()
     pinned = PINNED[sys.platform]
     table = "\n".join(f"  {rule:48} pinned {pinned.get(rule, '-'):>6}  found {found[rule]:>6}" for rule in found)

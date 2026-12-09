@@ -28,7 +28,9 @@ CPP = ROOT / "src" / "cpp"
 #   Standard_EXPORT plus the names of deps/occt-windows-exports.txt, which cover what the bindings call but not a static
 #   data member, so Windows' undefined-lines has that one more, and three free operators nothing binds anywhere;
 # - types differ: size_t is unsigned long long on Windows (LLP64), and Aspect_Drawable is void* there and unsigned
-#   long elsewhere -- a void* member makes the layout rule keep constructor arguments (the kept-* counts).
+#   long elsewhere -- a void* member makes the layout rule keep constructor arguments (the kept-* counts);
+# - emscripten uses pip libclang 18 (like linux) and has no X11/GLX headers (like darwin), so it matches linux on
+#   every count except unbound-type (37, matching darwin).
 PINNED: dict[str, dict[str, int]] = {
     "darwin": {                                    # the numbers docs/*.md quoted until 2026-10-23, not yet measured here
         "alias-result": 46,
@@ -39,6 +41,53 @@ PINNED: dict[str, dict[str, int]] = {
         "copy-no-ctor": 314,
         "cstr-null": 15,
         "ctor-keep": 575,
+        "default-braced": 8,
+        "enum-arg": 2640,
+        "iter-keeps": 20,
+        "kept-base": 7,
+        "kept-classes": 54,
+        "kept-ctor-args-cpp": 31,
+        "kept-own": 47,
+        "kept-slots-cpp": 106,
+        "lifetime-lines": 91,
+        "lifetime-topopebrepbuild": 56,
+        "method-keep-files": 52,
+        "method-keep-slots": 814,
+        "ncollection-eager": 33,
+        "null-bool": 7,
+        "optional-ptr": 59,
+        "overload-order": 53,
+        "owner-args": 114,
+        "owner-files": 19,
+        "owner-results": 448,
+        "owner-tuple": 17,
+        "refwrap": 0,
+        "result-keep-args": 308,
+        "result-keep-results": 174,
+        "result-refcount0": 86,
+        "result-value-transient": 12,
+        "str-ops": 42,
+        "stub-enum-defaults": 217,
+        "unbound-type": 37,
+        "undefined-lines": 99,
+        "unhashable": 57,
+        "unreachable": 72,
+        "view-guard-iterators": 23,
+        "view-guard-lambda": 107,
+        "view-guard-lines": 150,
+        "view-guard-params": 1868,
+        "view-guard-toolkits": 36,
+        "view-guard-wrapped": 1102,
+    },
+    "emscripten": {                                # measured 2026-12-09 (ubuntu-24.04-arm, PyEmscripten wasm32)
+        "alias-result": 46,
+        "array-lines": 7,
+        "bitset": 19,
+        "copy-heap": 20,
+        "copy-keep-original": 528,
+        "copy-no-ctor": 312,
+        "cstr-null": 15,
+        "ctor-keep": 574,
         "default-braced": 8,
         "enum-arg": 2640,
         "iter-keeps": 20,
@@ -298,15 +347,13 @@ def counts() -> dict[str, int]:
 
 def test_every_platform_pins_the_same_counts():
     keys = {platform: sorted(table) for platform, table in PINNED.items()}
-    assert sorted(PINNED) == ["darwin", "linux", "win32"]
-    assert keys["linux"] == keys["darwin"] and keys["win32"] == keys["darwin"]
+    assert sorted(PINNED) == ["darwin", "emscripten", "linux", "win32"]
+    assert all(k == keys["darwin"] for k in keys.values())
 
 
 def test_the_generated_code_has_the_pinned_counts():
     """This platform's generation produces exactly PINNED[sys.platform]. On a difference the message lists the keys and
     the complete table to adopt -- on purpose, after reading why the number moved."""
-    if sys.platform == "emscripten" and "emscripten" not in PINNED:
-        pytest.skip("emscripten counts not yet pinned (adopt from full 45-toolkit build)")
     found = counts()
     pinned = PINNED[sys.platform]
     if found == pinned:
