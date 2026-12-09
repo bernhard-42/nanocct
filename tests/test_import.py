@@ -13,6 +13,7 @@ that it exits 0.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -25,6 +26,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wa
 
 ROOT = Path(__file__).parents[1]
 MANIFEST = ROOT / "src" / "cpp" / "manifest.json"
+PYTHON = os.environ.get("NANOCCT_TEST_PYTHON") or sys.executable
 
 
 def _toolkits() -> list[str]:
@@ -37,7 +39,7 @@ def _packages() -> dict[str, str]:
 
 def _import(statement: str) -> subprocess.CompletedProcess:
     """One import in a fresh interpreter: a registration failure aborts the process rather than raising."""
-    return subprocess.run([sys.executable, "-c", statement], capture_output=True, text=True, cwd=ROOT)
+    return subprocess.run([PYTHON, "-c", statement], capture_output=True, text=True, cwd=ROOT)
 
 
 def _first_failure(results: dict[str, subprocess.CompletedProcess]) -> str:
@@ -47,7 +49,8 @@ def _first_failure(results: dict[str, subprocess.CompletedProcess]) -> str:
 
 
 def _run_all(statements: dict[str, str]) -> dict[str, subprocess.CompletedProcess]:
-    with ThreadPoolExecutor(min(16, len(statements))) as pool:
+    workers = min(os.cpu_count() or 4, len(statements)) if PYTHON != sys.executable else min(16, len(statements))
+    with ThreadPoolExecutor(workers) as pool:
         futures = {name: pool.submit(_import, stmt) for name, stmt in statements.items()}
         return {name: f.result() for name, f in futures.items()}
 
@@ -94,8 +97,9 @@ def test_a_toolkit_imported_alone_resolves_the_instantiations_it_uses():
     convert function return value" (TKGeomBase binds NCollection_List<double>): 63 members in 10 toolkits, found by the
     final review (2026-09-30), fixed by the instantiation edges of _base_import_edges. A member whose signature names an
     NCollection type raw when its toolkit is imported alone, but not once every toolkit is, lacks such an edge."""
-    with ThreadPoolExecutor(8) as pool:
-        futures = {tk: pool.submit(subprocess.run, [sys.executable, "-c", _RAW_NCOLLECTION, tk], capture_output=True,
+    workers = min(os.cpu_count() or 4, 8) if PYTHON != sys.executable else 8
+    with ThreadPoolExecutor(workers) as pool:
+        futures = {tk: pool.submit(subprocess.run, [PYTHON, "-c", _RAW_NCOLLECTION, tk], capture_output=True,
                                    text=True, cwd=ROOT) for tk in _toolkits()}
         results = {tk: f.result() for tk, f in futures.items()}
     assert all(r.returncode == 0 for r in results.values()), _first_failure(results)

@@ -134,14 +134,14 @@ def test_curve_surface_intersection():
                "after out-param removal -> bound as Parameters__float__float__float" in l for l in REPORT.read_text().splitlines())
 
 
-@pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wasm cannot spawn child processes")
 def test_const_ref_results_of_uncopyable_classes_are_references():
     """R-RESULT (2026-09-30): Extrema() returns `const Extrema_ExtCC&` (and ExtCS, ExtPS); those classes cannot be copied
     (a deleted `T(T&)` copy constructor, a non-copyable member), and nanobind's default copy aborted the whole process.
     They come back by reference now, tied to their owner; the copyable ExtSS/ExtPC are still copies. Run in a subprocess:
     a regression is an abort, which would take the test session with it."""
+    import contextlib
+    import io
     import subprocess
-    import sys
     code = """
 import gc
 from nanocct.Geom import Geom_Line, Geom_Plane, Geom_TrimmedCurve
@@ -160,10 +160,17 @@ for algo in (GeomAPI_ExtremaCurveSurface(c2, s1), GeomAPI_ProjectPointOnSurf(gp_
     e = algo.Extrema()
     print(type(e).__name__, e.IsDone())
 """
-    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.split("\n")[:5] == ["Extrema_ExtCC True 1 1.0", "Extrema_ExtCS True", "Extrema_ExtPS True",
-                                           "Extrema_ExtSS True", "Extrema_ExtPC True"]
+    if sys.platform == "emscripten":
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            exec(compile(code, "<test_TKGeomAlgo>", "exec"), {})
+        stdout = buf.getvalue()
+    else:
+        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        stdout = proc.stdout
+    assert stdout.split("\n")[:5] == ["Extrema_ExtCC True 1 1.0", "Extrema_ExtCS True", "Extrema_ExtPS True",
+                                      "Extrema_ExtSS True", "Extrema_ExtPC True"]
 
 
 def test_const_ref_results_whose_copy_drops_state_are_references():

@@ -129,6 +129,7 @@ PY         := $(ROOT)/.venv/bin/python
 WASM_VENV  := $(ROOT)/.venv-wasm
 WASM_PY    := $(WASM_VENV)/bin/python
 WASM_TEST_VENV := $(ROOT)/.venv-pyodide-test
+WASM_HOST_TEST_VENV := $(ROOT)/.venv-wasm-host-test
 ifeq ($(PLATFORM),macos)
   BUILD_DIR := $(ROOT)/build/dev
   STAGE_DIR := $(ROOT)/stage-mac
@@ -491,7 +492,23 @@ else ifeq ($(PLATFORM),wasm)
 	    rm -rf "$(WASM_TEST_VENV)"; \
 	    pyodide venv "$(WASM_TEST_VENV)"; \
 	    "$(WASM_TEST_VENV)/bin/pip" install -q "$(DIST_DIR)"/nanocct-*.whl pytest numpy packaging typing-extensions; \
-	    "$(WASM_PY)" tools/pytest_leakcheck.py --python "$(WASM_TEST_VENV)/bin/python" tests -rs -p no:cacheprovider'
+	    "$(WASM_PY)" tools/pytest_leakcheck.py --python "$(WASM_TEST_VENV)/bin/python" tests -rs -p no:cacheprovider \
+	        --ignore=tests/test_generator.py --ignore=tests/test_nanobind_api.py \
+	        --ignore=tests/test_import.py --ignore=tests/test_lifetime.py \
+	        --ignore=tests/test_memory_audit.py --ignore=tests/test_leaks.py \
+	        -k "not test_type_checker_reports_exactly_the_marked_lines and not test_stub_errors_do_not_grow"; \
+	    uv venv -q --clear -p "$(PY_VERSION)" "$(WASM_HOST_TEST_VENV)"; \
+	    uv pip install -q --python "$(WASM_HOST_TEST_VENV)/bin/python" --group dev; \
+	    pyodide_site=$$(echo "$(WASM_TEST_VENV)"/lib/python*/site-packages); \
+	    host_site=$$(echo "$(WASM_HOST_TEST_VENV)"/lib/python*/site-packages); \
+	    cp -a "$$pyodide_site"/nanocct "$$pyodide_site"/nanocct-*.dist-info "$$host_site/"; \
+	    NANOCCT_CLANG_ARGS="$$NANOCCT_WASM_CLANG_ARGS" \
+	    NANOCCT_TEST_PYTHON="$(WASM_TEST_VENV)/bin/python" \
+	        "$(WASM_HOST_TEST_VENV)/bin/python" -m pytest -rs -p no:cacheprovider \
+	        tests/test_generator.py tests/test_nanobind_api.py \
+	        tests/test_import.py tests/test_lifetime.py tests/test_memory_audit.py tests/test_leaks.py; \
+	    "$(WASM_HOST_TEST_VENV)/bin/python" -m pytest -rs -p no:cacheprovider \
+	        tests/test_typing.py -k "test_type_checker_reports_exactly_the_marked_lines or test_stub_errors_do_not_grow"'
 else
 	$(CONTAINER) "cd /work && uv venv -q --clear -p $(ML_SYSPY) /work/.venv-test-ml \
 	    && uv pip install -q --python /work/.venv-test-ml/bin/python --group dev /work/dist/nanocct-*.whl \

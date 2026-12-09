@@ -279,6 +279,21 @@ jobs:
           cp dist/nanocct-*.whl "$third/nanocct-tests/wheels/"
           make -C "$third/nanocct-tests" tests
 
+      # OCCT's GTests in Python (nanocct-tests/tests/, pure Python + nanocct + numpy + pytest) run inside the
+      # Pyodide venv created by `make PLATFORM=wasm test`, checked for nanobind exit leaks. build123d-tests is
+      # skipped on Wasm because vtk and several build123d native dependencies lack pyemscripten wheels.
+      - name: make occt-tests (nanocct-tests)
+        if: matrix.platform == 'pyemscripten-wasm32'
+        run: |
+          source deps/wasm-env.sh
+          root="$PWD"
+          third="$(cd .. && pwd)/third-party"
+          git clone --depth 1 https://github.com/bernhard-42/nanocct-tests.git "$third/nanocct-tests"
+          echo "nanocct-tests $(git -C "$third/nanocct-tests" rev-parse HEAD)"
+          cd "$third/nanocct-tests"
+          "$root/.venv-wasm/bin/python" "$root/tools/pytest_leakcheck.py" \
+              --python "$root/.venv-pyodide-test/bin/python" tests
+
       # No compact unwind entry of the x86_64 wheel may read a function's frame size from the wrong bytes: a C++ exception
       # unwinding through it would crash the process (deps/build-occt-macos.sh, tools/check_compact_unwind.py). Before
       # the wheel cache is saved, so such a wheel never reaches a release.

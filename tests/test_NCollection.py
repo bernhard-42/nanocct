@@ -339,8 +339,18 @@ def test_contained_returns_copies_or_none():
     assert not hasattr(NCollection.NCollection_IndexedDataMap[Str, Str], "Contained")
 
 
-# The OCCT headers the build compiles against (deps/occt, Build.md); not part of the wheel
-OCCT_HEADERS = Path(__file__).parents[1] / "deps" / "occt" / "include" / "opencascade"
+# The OCCT headers the build compiles against (deps/occt, deps/occt-manylinux or deps/occt-wasm, Build.md); not part of the wheel
+def _occt_headers() -> Path:
+    root = Path(__file__).parents[1]
+    for prefix in (root / "deps" / "occt", root / "deps" / "occt-manylinux", root / "deps" / "occt-wasm"):
+        for sub in ("include/opencascade", "inc"):
+            d = prefix / sub
+            if (d / "NCollection_IndexedDataMap.hxx").is_file():
+                return d
+    return root / "deps" / "occt" / "include" / "opencascade"
+
+
+OCCT_HEADERS = _occt_headers()
 
 
 def _indexeddatamap_contained_is_broken(header: str) -> bool:

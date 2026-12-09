@@ -46,7 +46,9 @@ OCCT_INC = OcctTree(src=OCCT_SRC, install=OCCT).include_dir    # <install>/inc o
 # Every generator subprocess below must be told which OCCT to parse, for the same reason OCCT is resolved above:
 # the default is deps/occt, which does not exist in the container, and the run then dies with
 # "fatal error: 'Adaptor2d_Curve2d.hxx' file not found" instead of producing anything to compare.
-GEN = [sys.executable, "-m", "generator", "--occt", str(OCCT)]
+GEN = [sys.executable, "-m", "generator", "--occt", str(OCCT)] + (
+    ["--target-platform", "Emscripten"] if OCCT.name == "occt-wasm" else []
+)
 
 HEADER = """
 #include <limits>

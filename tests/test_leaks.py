@@ -23,6 +23,7 @@ private bytes on Windows (GetProcessMemoryInfo), which the working set could hid
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -33,6 +34,7 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wasm has no subprocess or OS RSS API")
 
 ROOT = Path(__file__).parents[1]
+PYTHON = os.environ.get("NANOCCT_TEST_PYTHON") or sys.executable
 BYTES_PER_CALL = 16
 FLOOR = 512 * 1024
 
@@ -48,6 +50,16 @@ elif sys.platform == "darwin":
     def memory():
         out = subprocess.run(["ps", "-o", "rss=", "-p", str(os.getpid())], capture_output=True, text=True, check=True)
         return int(out.stdout) * 1024
+elif sys.platform == "emscripten":
+    import ctypes
+    class _Mallinfo(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_size_t) for n in (
+            "arena", "ordblks", "smblks", "hblks", "hblkhd",
+            "usmblks", "fsmblks", "uordblks", "fordblks", "keepcost")]
+    _libc = ctypes.CDLL(None)
+    _libc.mallinfo.restype = _Mallinfo
+    def memory():
+        return _libc.mallinfo().uordblks
 else:
     import ctypes
     from ctypes import wintypes
@@ -94,7 +106,7 @@ def _growth(setup: str, step: str, calls: int) -> tuple[int, list[int]]:
     memory after each of the four blocks in bytes, relative to the first."""
     body = "def step():\n" + textwrap.indent(textwrap.dedent(step), "    ")
     code = MEASURE + textwrap.dedent(setup) + body + f"\nmeasure(step, {calls})\n"
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, timeout=600)
+    r = subprocess.run([PYTHON, "-c", code], capture_output=True, text=True, cwd=ROOT, timeout=600)
     assert r.returncode == 0, f"rc={r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr[-4000:]}"
     measured, *points = (int(v) for v in r.stdout.split())
     return measured, points
