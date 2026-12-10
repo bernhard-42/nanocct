@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Changed:**
+
+- Building from source needs CMake 3.26 or newer, and `CMakeLists.txt` says so. It required 3.20, but the stable-ABI module (FindPython's `Development.SABIModule`) exists only since CMake 3.26, so CMake 3.20 to 3.25 stopped with "Could NOT find Python (missing: Development.SABIModule)"
+
+**New features:**
+
+- A sixth wheel, for WebAssembly: `nanocct-<version>-cp312-abi3-pyemscripten_2026_0_wasm32.whl` (PEP 776, PEP 783), built for Pyodide 314.0.8 (CPython 3.14). OCCT's visualization is built for GLES2 there (WebGL 2): the `OpenGl` package comes from `TKOpenGles` and is imported as `nanocct.OpenGl` as everywhere else. `make PLATFORM=wasm` builds it (docs/Build.md); contributed by jdegenstein ([#4](https://github.com/bernhard-42/nanocct/pull/4))
+
 ## v8.0.2.1 (2026-11-30)
 
 **New features:**

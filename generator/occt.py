@@ -110,11 +110,21 @@ def _cmake_list(path: Path) -> list[str]:
     return []
 
 
-def _has_installed_toolkit(install: Path, toolkit: str) -> bool:
-    lib_dir = install / "lib"
-    if lib_dir.is_dir() and any(lib_dir.glob(f"lib{toolkit}.*")):
-        return True
-    return any(install.glob(f"win64/*/lib/{toolkit}.lib"))
+_OCCT_LIBRARIES = re.compile(r"^\s*set\s*\(\s*OpenCASCADE_LIBRARIES\s+([^)]*)\)", re.M)
+
+
+def installed_toolkits(install: Path) -> set[str] | None:
+    """The toolkits the OCCT install was built with, as its own OpenCASCADEConfig.cmake lists them
+    (OpenCASCADE_LIBRARIES; lib/cmake/opencascade on Unix, cmake/ on Windows). None for an install without that file
+    (headers only)."""
+    for config in (install / "lib" / "cmake" / "opencascade" / "OpenCASCADEConfig.cmake",
+                   install / "cmake" / "OpenCASCADEConfig.cmake"):
+        if config.is_file():
+            m = _OCCT_LIBRARIES.search(config.read_text(errors="replace"))
+            if m is None:
+                raise RuntimeError(f"{config}: no OpenCASCADE_LIBRARIES")
+            return {tk.strip() for tk in m.group(1).split(";") if tk.strip() != ""}
+    return None
 
 
 def load_tree(src: Path, install: Path, target_platform: str | None = None) -> OcctTree:
@@ -124,7 +134,11 @@ def load_tree(src: Path, install: Path, target_platform: str | None = None) -> O
     if tree.version != tree.source_version:
         raise RuntimeError(f"OCCT install {install} is {tree.version}, the sources {src} are {tree.source_version}"
                            " -- rebuild the install (make occt) or pass the matching --occt / --occt-src")
-    use_gles = _has_installed_toolkit(install, "TKOpenGles") and not _has_installed_toolkit(install, "TKOpenGl")
+    # TKOpenGles owns the OpenGl package it borrows only in an install that has it and not TKOpenGl: OCCT builds that
+    # pair for Emscripten (also Android, iOS, WindowsStore), where its CMakeLists.txt sets USE_OPENGL=OFF and
+    # USE_GLES2=ON and drops TKOpenGl. An install with both, or a headers-only one, keeps TKOpenGl as the owner.
+    built = installed_toolkits(install)
+    use_gles = built is not None and "TKOpenGles" in built and "TKOpenGl" not in built
     for module in MODULES:
         tk_list = src / "src" / module / "TOOLKITS.cmake"
         if not tk_list.exists():

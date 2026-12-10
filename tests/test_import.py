@@ -26,7 +26,9 @@ pytestmark = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wa
 
 ROOT = Path(__file__).parents[1]
 MANIFEST = ROOT / "src" / "cpp" / "manifest.json"
-PYTHON = os.environ.get("NANOCCT_TEST_PYTHON") or sys.executable
+PYTHON = os.environ.get("NANOCCT_TEST_PYTHON", sys.executable)
+_cpus = os.cpu_count()                # None when it cannot be determined
+CPUS = 4 if _cpus is None else _cpus
 
 
 def _toolkits() -> list[str]:
@@ -49,7 +51,7 @@ def _first_failure(results: dict[str, subprocess.CompletedProcess]) -> str:
 
 
 def _run_all(statements: dict[str, str]) -> dict[str, subprocess.CompletedProcess]:
-    workers = min(os.cpu_count() or 4, len(statements)) if PYTHON != sys.executable else min(16, len(statements))
+    workers = min(CPUS, len(statements)) if PYTHON != sys.executable else min(16, len(statements))
     with ThreadPoolExecutor(workers) as pool:
         futures = {name: pool.submit(_import, stmt) for name, stmt in statements.items()}
         return {name: f.result() for name, f in futures.items()}
@@ -106,7 +108,7 @@ def test_a_toolkit_imported_alone_resolves_the_instantiations_it_uses():
     all_proc = subprocess.run([PYTHON, "-c", _SCAN_ALL, *toolkits], capture_output=True, text=True, cwd=ROOT, timeout=300)
     assert all_proc.returncode == 0, all_proc.stderr
     everything = json.loads(all_proc.stdout)
-    workers = min(os.cpu_count() or 4, 8) if PYTHON != sys.executable else 8
+    workers = min(CPUS, 8) if PYTHON != sys.executable else 8
     with ThreadPoolExecutor(workers) as pool:
         futures = {tk: pool.submit(subprocess.run, [PYTHON, "-c", _SCAN_ALONE, tk], capture_output=True,
                                    text=True, cwd=ROOT, timeout=300) for tk in toolkits}
@@ -114,7 +116,7 @@ def test_a_toolkit_imported_alone_resolves_the_instantiations_it_uses():
     assert all(r.returncode == 0 for r in results.values()), _first_failure(results)
     missing = {tk: sorted(set(json.loads(r.stdout)) - set(everything[tk]))
                for tk, r in results.items()}
-    missing = {tk: m for tk, m in missing.items() if m}
+    missing = {tk: m for tk, m in missing.items() if len(m) > 0}
     assert missing == {}, "members whose instantiation's owner toolkit is not imported:\n" + "\n".join(
         f"{tk}: {len(m)}, e.g. {m[:3]}" for tk, m in sorted(missing.items()))
 

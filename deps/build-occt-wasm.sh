@@ -3,8 +3,6 @@
 # Counterpart of deps/build-occt-{macos,manylinux,windows}.sh.
 #
 # Usage: deps/build-occt-wasm.sh [install-prefix]   (default: deps/occt-wasm)
-# Set NANOCCT_OCCT_SPIKE=1 to build only the 7 spike toolkits (TKernel, TKMath, TKG2d, TKG3d,
-# TKGeomBase, TKService, TKOpenGles) for fast local bring-up on low-RAM/disk machines.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -22,19 +20,6 @@ fi
 [ -f "$FREEIMAGE_LIB" ] || { echo "missing $HERE/freeimage-wasm (run 'make PLATFORM=wasm freeimage')" >&2; exit 1; }
 
 source "$HERE/wasm-env.sh"
-
-MODULE_FLAGS=()
-if [ "${NANOCCT_OCCT_SPIKE:-0}" = "1" ]; then
-  MODULE_FLAGS=(
-    -D BUILD_MODULE_FoundationClasses=ON
-    -D BUILD_MODULE_ModelingData=OFF
-    -D BUILD_MODULE_ModelingAlgorithms=OFF
-    -D BUILD_MODULE_ApplicationFramework=OFF
-    -D BUILD_MODULE_DataExchange=OFF
-    -D BUILD_MODULE_Visualization=OFF
-    -D "BUILD_ADDITIONAL_TOOLKITS=TKG2d;TKG3d;TKGeomBase;TKService;TKOpenGles"
-  )
-fi
 
 cmake -S "$HERE/occt-src" -B "$BUILD" -G Ninja \
   -D CMAKE_TOOLCHAIN_FILE="$PYODIDE_CMAKE_TOOLCHAIN" \
@@ -70,20 +55,9 @@ cmake -S "$HERE/occt-src" -B "$BUILD" -G Ninja \
   -D BUILD_CPP_STANDARD=C++17 \
   -D BUILD_RELEASE_DISABLE_EXCEPTIONS=OFF \
   -D BUILD_MODULE_Draw=OFF \
-  -D BUILD_GTEST=OFF \
-  "${MODULE_FLAGS[@]}"
+  -D BUILD_GTEST=OFF
 
 ninja -C "$BUILD" ${NINJA_JOBS:+-j $NINJA_JOBS} install
-
-# Partial 7-toolkit spike does not build TKV3d, so Font_BRepFont.hxx and Font_BRepTextBuilder.hxx
-# (deprecated typedefs to StdPrs_*) would dangle; neutralise only the installed copies during spike builds.
-if [ "${NANOCCT_OCCT_SPIKE:-0}" = "1" ] && [ ! -f "$PREFIX/include/opencascade/StdPrs_BRepFont.hxx" ]; then
-  for _hdr in Font_BRepFont.hxx Font_BRepTextBuilder.hxx; do
-    if [ -f "$PREFIX/include/opencascade/$_hdr" ]; then
-      printf '#pragma once\n' > "$PREFIX/include/opencascade/$_hdr"
-    fi
-  done
-fi
 
 # Hide statically linked FreeType symbols (FT_*, FTC_*, TT_*) from any OCCT toolkit that pulls in libfreetype.a
 # (libTKService.so, libTKOpenGles.so). wasm-ld does not support --version-script or --exclude-libs, so re-link
@@ -101,7 +75,7 @@ for so in sorted(install_lib.glob("libTK*.so")):
     tk = so.stem.removeprefix("lib")
     exps = _wasm_defined_symbols(so)
     ft = sorted(s for s in exps if s.startswith(("FT_", "FTC_", "TT_")))
-    if not ft:
+    if len(ft) == 0:
         continue
     runtime_hooks = {s for s in exps if s.startswith(runtime_prefixes)}
     keep = sorted(s for s in exps if not s.startswith(("FT_", "FTC_", "TT_") + runtime_prefixes))
@@ -123,8 +97,8 @@ for so in sorted(install_lib.glob("libTK*.so")):
     missing_hooks = sorted(runtime_hooks - new_exps)
     print(f"{tk}: {len(exps)} -> {len(new_exps)} exports, FT leaks: {len(ft)} -> {len(new_ft)}, "
           f"size={so.stat().st_size / 1024 / 1024:.2f} MB")
-    assert not [s for s in new_ft if s != "TT_RunIns"], f"{tk} still leaks FreeType symbols: {new_ft[:5]}"
-    assert not missing_keep, f"{tk} lost OCCT exports: {missing_keep[:5]}"
-    assert not missing_hooks, f"{tk} missing runtime hooks: {missing_hooks}"
+    assert [s for s in new_ft if s != "TT_RunIns"] == [], f"{tk} still leaks FreeType symbols: {new_ft[:5]}"
+    assert missing_keep == [], f"{tk} lost OCCT exports: {missing_keep[:5]}"
+    assert missing_hooks == [], f"{tk} missing runtime hooks: {missing_hooks}"
 PY
 echo "OCCT installed to $PREFIX"

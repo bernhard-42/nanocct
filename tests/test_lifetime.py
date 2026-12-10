@@ -36,7 +36,7 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wasm cannot spawn child processes")
 
 ROOT = Path(__file__).parents[1]
-PYTHON = os.environ.get("NANOCCT_TEST_PYTHON") or sys.executable
+PYTHON = os.environ.get("NANOCCT_TEST_PYTHON", sys.executable)
 ENV = {**os.environ, "MallocScribble": "1", "MALLOC_PERTURB_": "85"}
 if "ASAN_OPTIONS" not in os.environ:
     # the native stack of a crash, in the failure message. Not under AddressSanitizer: faulthandler would catch the

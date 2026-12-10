@@ -7,7 +7,7 @@ import { readdirSync, realpathSync, statSync } from "fs";
 import { dirname } from "path";
 
 const sysExecutable = process.env.PYODIDE_PYTHON_EXEC;
-if (!sysExecutable) {
+if (sysExecutable === undefined || sysExecutable === "") {
   console.error("PYODIDE_PYTHON_EXEC must point to a pyodide venv python");
   process.exit(2);
 }

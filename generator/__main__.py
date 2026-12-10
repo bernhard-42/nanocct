@@ -364,7 +364,8 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
 
     print(configure_libclang(), file=sys.stderr)
-    this_platform = args.target_platform or platform.system()    # overrides.toml [platform]
+    # overrides.toml [platform]
+    this_platform = platform.system() if args.target_platform is None else args.target_platform
     tree = load_tree(args.occt_src, args.occt, target_platform=this_platform)
     cpp_root = args.out / "cpp"
     # R-PRIVATE-HEADER: before any parse -- every header that includes one of them is parsed with it

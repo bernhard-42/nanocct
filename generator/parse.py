@@ -172,7 +172,7 @@ def clang_args(tree: OcctTree) -> list[str]:
         candidate = tree.install.parent.joinpath(*parts)
         if candidate.is_dir():
             args.append(f"-I{candidate}")
-    target = tree.target_platform or platform.system()
+    target = platform.system() if tree.target_platform is None else tree.target_platform
     extra = os.environ.get("NANOCCT_CLANG_ARGS", "").split()
     if "-resource-dir" not in extra:
         rd = _resource_dir()

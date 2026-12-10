@@ -48,7 +48,7 @@ fi = [n for n in names if n.startswith("FreeImage_")]
 runtime = re.compile(r"^(__wasm_call_ctors|__wasm_apply_data_relocs|__post_instantiate|__stack_pointer|__memory_base|__table_base|memory|__indirect_function_table|__data_end|__global_base|__heap_base|__dso_handle|__start_em_asm|__stop_em_asm|__start_em_js|__stop_em_js|__start_em_lib_deps|__stop_em_lib_deps|_emscripten_.*)$")
 leaked = [n for n in names if not n.startswith("FreeImage_") and not runtime.match(n)]
 print(f"FreeImage ({lib.name}): {len(fi)} FreeImage_* exports, {len(names) - len(fi) - len(leaked)} runtime exports, {len(leaked)} other")
-if leaked:
+if len(leaked) > 0:
     print("FreeImage exports non-FreeImage symbols:", file=sys.stderr)
     for n in leaked[:30]:
         print(f"  {n}", file=sys.stderr)

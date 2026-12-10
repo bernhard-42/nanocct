@@ -450,6 +450,12 @@ else ifeq ($(PLATFORM),windows)
 	cd $(ROOT) && PYTHONPATH="$(STAGE_DIR)" "$(WIN_PY)" -m generator.stubs
 	$(RUN_SH) $(DEPS)/stage.sh $(BUILD_DIR) $(STAGE_DIR)
 else ifeq ($(PLATFORM),wasm)
+	@# Not from the staged tree, as the other platforms do: the unrepaired Wasm extensions name libTK*.so without a
+	@# path Pyodide's loader follows, so importing nanocct from stage-wasm fails with 'Failed to find dynamic library
+	@# "libTKMath.so"' (LD_LIBRARY_PATH in the host environment does not help, measured). Only auditwheel-emscripten's
+	@# repair makes it importable (the libraries copied into nanocct.libs/, ORIGIN-relative paths). The stubs must be
+	@# in the final wheel, so they cannot come from it: this repairs a throwaway wheel, and `make delocate` repairs
+	@# the final one.
 	bash -c 'set -euo pipefail; source "$(DEPS)/wasm-env.sh"; cd "$(ROOT)"; \
 	    tmp="$$(mktemp -d)"; trap "rm -rf \"$$tmp\"" EXIT; mkdir -p "$$tmp/repaired"; \
 	    "$(WASM_PY)" -m generator.wheel "$(STAGE_DIR)" "$$tmp/raw" "pyemscripten_$${PYEMSCRIPTEN_PLATFORM_VERSION}_wasm32"; \

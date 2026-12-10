@@ -34,7 +34,7 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide Wasm has no subprocess or OS RSS API")
 
 ROOT = Path(__file__).parents[1]
-PYTHON = os.environ.get("NANOCCT_TEST_PYTHON") or sys.executable
+PYTHON = os.environ.get("NANOCCT_TEST_PYTHON", sys.executable)
 BYTES_PER_CALL = 16
 FLOOR = 512 * 1024
 

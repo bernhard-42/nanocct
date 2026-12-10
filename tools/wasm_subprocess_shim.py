@@ -32,10 +32,12 @@ def _wasm_run(cmd, *args, **kwargs):
 
     code = cmd[2]
     cwd = kwargs.get("cwd")
-    text = bool(
-        kwargs.get("text")
-        or kwargs.get("universal_newlines")
-        or kwargs.get("encoding")
+    # subprocess.run switches to text mode on any of these (subprocess.Popen: text_mode)
+    text = (
+        kwargs.get("text") is True
+        or kwargs.get("universal_newlines") is True
+        or kwargs.get("encoding") is not None
+        or kwargs.get("errors") is not None
     )
 
     old_cwd = os.getcwd()
@@ -74,7 +76,7 @@ def _wasm_run(cmd, *args, **kwargs):
         for name in list(set(sys.modules) - before_mods):
             mod = sys.modules.get(name)
             mod_file = getattr(mod, "__file__", None)
-            if mod_file:
+            if isinstance(mod_file, str):
                 rp = os.path.realpath(mod_file)
                 if rp.startswith(_TMP_ROOT) or "/examples/" in rp or "/docs/" in rp:
                     sys.modules.pop(name, None)

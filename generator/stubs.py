@@ -15,6 +15,8 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import nanobind
+
 from .binders import BINDERS
 from .parallel import jobs_from_env
 from .parse import py_path
@@ -370,7 +372,7 @@ def _stub_of(shim: Path) -> Path:
 _STUBGEN_BATCH = r"""
 import importlib, json, re, sys
 from pathlib import Path
-if sys.argv[3]:
+if sys.argv[3] != "":
     sys.path.append(sys.argv[3])
 from nanobind.stubgen import StubGen
 # A stub must name every type a signature mentions, including types other toolkits register -- and since
@@ -379,7 +381,7 @@ from nanobind.stubgen import StubGen
 # generation is the one place that deliberately wants all of them.
 import nanocct
 for _tk in sys.argv[1].split(","):
-    if _tk:
+    if _tk != "":
         importlib.import_module("nanocct._" + _tk)
 for _mod_name, _out_str in json.loads(sys.argv[2]):
     mod = importlib.import_module(_mod_name)
@@ -494,17 +496,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     extra_path = ""
     if Path(args.python).resolve() != Path(sys.executable).resolve():
-        import nanobind
         extra_path = str(Path(nanobind.__file__).resolve().parent.parent)
 
     classes, templates = _CLASSES, _MANIFEST["templates"]
-    built_tks = set(_MANIFEST.get("packages", {}).values())
     toolkit_of = {}
     for pkg_file in _shims():
         m = re.search(r"from nanocct\._(\w+)\.(\w+) import \*", pkg_file.read_text())
         if m is not None:
-            if m.group(1) == "AddOns" and "TKShHealing" not in built_tks:
-                continue
             toolkit_of[m.group(2)] = (m.group(1), _stub_of(pkg_file))
     # One stub per package module, and they are 97 % of the run (measured 2026-09-24: 97.8 s of 100.8 s, 276 ms per
     # module and flat). Each already runs in a subprocess of its own and writes one file nothing else touches, so they

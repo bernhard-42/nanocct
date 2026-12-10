@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.26)   # FindPython's Development.SABIModule (STABLE_ABI below) is new in 3.26
 project(nanocct LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -81,19 +81,17 @@ endforeach()
 # loop above and tracked in git (src/cpp/AddOns, kept by .gitignore and untouched by `make clean_gen`). It holds
 # the helpers that zero-copy views cannot express because they are computations rather than data,
 # and, rarely, a workaround for an OCCT bug that is not fixed upstream (Binding-Rules.md R-ADDON).
-if(TARGET TKShHealing)
-  nanobind_add_module(_AddOns STABLE_ABI NB_DOMAIN nanocct "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/_AddOns.cpp"
-                      "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/Tessellator.cpp"
-                      "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/ShapeClean.cpp")
-  target_compile_options(_AddOns PRIVATE ${NANOCCT_VISIBILITY})
-  target_include_directories(_AddOns PRIVATE "${CMAKE_SOURCE_DIR}/src/cpp/common")
-  if(MSVC)
-    target_compile_options(_AddOns PRIVATE /wd4996)
-  else()
-    target_compile_options(_AddOns PRIVATE -Wno-deprecated-declarations)
-  endif()
-  # BRepGProp_Face lives in TKTopAlgo; ShapeClean needs ShapeUpgrade (TKShHealing) and Geom2dConvert (TKGeomBase)
-  target_link_libraries(_AddOns PRIVATE TKShHealing TKTopAlgo TKGeomBase TKBRep TKG2d TKG3d TKMath TKernel)
-  set_target_properties(_AddOns PROPERTIES INSTALL_RPATH "${NANOCCT_OCCT_DIR}/lib")
-  install(TARGETS _AddOns LIBRARY DESTINATION nanocct)
+nanobind_add_module(_AddOns STABLE_ABI NB_DOMAIN nanocct "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/_AddOns.cpp"
+                    "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/Tessellator.cpp"
+                    "${CMAKE_SOURCE_DIR}/src/cpp/AddOns/ShapeClean.cpp")
+target_compile_options(_AddOns PRIVATE ${NANOCCT_VISIBILITY})
+target_include_directories(_AddOns PRIVATE "${CMAKE_SOURCE_DIR}/src/cpp/common")
+if(MSVC)
+  target_compile_options(_AddOns PRIVATE /wd4996)
+else()
+  target_compile_options(_AddOns PRIVATE -Wno-deprecated-declarations)
 endif()
+# BRepGProp_Face lives in TKTopAlgo; ShapeClean needs ShapeUpgrade (TKShHealing) and Geom2dConvert (TKGeomBase)
+target_link_libraries(_AddOns PRIVATE TKShHealing TKTopAlgo TKGeomBase TKBRep TKG2d TKG3d TKMath TKernel)
+set_target_properties(_AddOns PROPERTIES INSTALL_RPATH "${NANOCCT_OCCT_DIR}/lib")
+install(TARGETS _AddOns LIBRARY DESTINATION nanocct)

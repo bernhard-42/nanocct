@@ -68,7 +68,7 @@ def load_wasm_env() -> dict[str, str]:
     )
     env: dict[str, str] = {}
     for entry in out.split(b"\0"):
-        if not entry or b"=" not in entry:
+        if entry == b"" or b"=" not in entry:
             continue
         k, v = entry.split(b"=", 1)
         env[k.decode("utf-8", errors="surrogateescape")] = v.decode("utf-8", errors="surrogateescape")
@@ -109,7 +109,7 @@ def prepare_build123d(tests_repo: Path, env: dict[str, str]) -> Path:
     ocpsvg_dirs = sorted(ports_dir.glob("ocpsvg-*"))
     ocp_gordon_dirs = sorted(ports_dir.glob("ocp_gordon-*"))
     b3d_dir = tests_repo / "sources" / "build123d"
-    if not ocpsvg_dirs or not ocp_gordon_dirs:
+    if len(ocpsvg_dirs) == 0 or len(ocp_gordon_dirs) == 0:
         raise RuntimeError(f"Expected patched ocpsvg/ocp_gordon under {ports_dir}")
 
     subprocess.run(
@@ -213,7 +213,8 @@ def run_build123d_tests(tests_repo: Path, env: dict[str, str]) -> None:
         BUILD123D_DESELECT,
     ]
 
-    workers = min(4, os.cpu_count() or 1)
+    cpus = os.cpu_count()                 # None when it cannot be determined
+    workers = min(4, 1 if cpus is None else cpus)
     if workers < 2:
         subprocess.run(base_args, cwd=b3d_dir, env=b3d_env, check=True)
         return

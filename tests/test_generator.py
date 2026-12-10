@@ -2758,3 +2758,23 @@ def test_std_inline_abi_namespace():
     assert parse._stream_kind(params["f_ostream"]) == StreamKind.OUT
     assert parse._std_caster_name(params["f_other"].get_pointee()) is None
     assert parse._is_out_param(params["f_other"]) is False
+
+
+@pytest.mark.parametrize("built, owner", [("TKOpenGl;TKOpenGles", "TKOpenGl"), ("TKOpenGl", "TKOpenGl"),
+                                          ("TKOpenGles", "TKOpenGles"), (None, "TKOpenGl")])
+def test_the_borrowed_opengl_package_belongs_to_the_toolkit_the_install_built(tmp_path, built, owner):
+    """TKOpenGles compiles TKOpenGl's package (its PACKAGES.cmake lists ../TKOpenGl/OpenGl). An OCCT built for GLES2 only
+    -- Emscripten, where OCCT's CMakeLists.txt sets USE_OPENGL=OFF and drops TKOpenGl -- has TKOpenGles and no TKOpenGl,
+    and there the OpenGl package and its headers are TKOpenGles'. In every other install, and in a headers-only one
+    (no OpenCASCADEConfig.cmake), they stay TKOpenGl's. load_tree reads the install's version header and its toolkit
+    list only, so a fake install needs no more."""
+    inc = tmp_path / OCCT_INC.relative_to(OCCT)
+    inc.mkdir(parents=True)
+    shutil.copy(OCCT_INC / "Standard_Version.hxx", inc)
+    if built is not None:
+        config = tmp_path / "lib" / "cmake" / "opencascade" / "OpenCASCADEConfig.cmake"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"set (OpenCASCADE_LIBRARIES TKernel;TKService;{built})\n")
+    tree = load_tree(OCCT_SRC, tmp_path)
+    assert tree.packages["OpenGl"].toolkit == owner
+    assert tree.toolkit_of_header["OpenGl_Context.hxx"] == owner
