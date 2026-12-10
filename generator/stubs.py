@@ -366,7 +366,7 @@ def _stub_of(shim: Path) -> Path:
     return shim.with_suffix(".pyi")
 
 
-# The stubgen script, run per module (or per batch of modules via --batch-size) in a subprocess. R-ALIAS: its last
+# The stubgen script, run once per batch of modules (one batch per job) in a subprocess. R-ALIAS: its last
 # step writes a typedef alias as an assignment by module + __qualname__ (stubgen's `from X import A as B` is no
 # re-export and wrong for a nested class).
 _STUBGEN_BATCH = r"""
@@ -417,13 +417,6 @@ for _mod_name, _out_str in json.loads(sys.argv[2]):
     if len(fixes) > 0:
         text = text.rstrip("\n") + "\n\n# C++ typedef aliases\n" + "".join(fixes)
     out.write_text(text)
-if sys.platform == "emscripten":
-    import gc
-    del mod, sg
-    for _k, _m in list(sys.modules.items()):
-        if _k.startswith("nanocct") and _m is not None:
-            _m.__dict__.clear()
-    gc.collect()
 """
 
 
@@ -491,8 +484,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate .pyi type stubs for nanocct.")
     parser.add_argument("--python", default=sys.executable,
                         help="Python interpreter that can import nanocct (default: current interpreter)")
-    parser.add_argument("--batch-size", type=int, default=1,
-                        help="Modules per subprocess (default: 1; use >1 to amortise Pyodide startup)")
     args = parser.parse_args(argv)
     extra_path = ""
     if Path(args.python).resolve() != Path(sys.executable).resolve():
@@ -504,15 +495,15 @@ def main(argv: list[str] | None = None) -> int:
         m = re.search(r"from nanocct\._(\w+)\.(\w+) import \*", pkg_file.read_text())
         if m is not None:
             toolkit_of[m.group(2)] = (m.group(1), _stub_of(pkg_file))
-    # One stub per package module, and they are 97 % of the run (measured 2026-09-24: 97.8 s of 100.8 s, 276 ms per
-    # module and flat). Each already runs in a subprocess of its own and writes one file nothing else touches, so they
-    # just have to be started at the same time; a thread per subprocess is enough, the work is all in the children.
-    # Everything below this loop reads the files it wrote and stays sequential.
+    # One stub per package module, and they are nearly the whole run. Every stub subprocess first imports all toolkits
+    # (above), which costs more than a stub, so each job gets one subprocess with an equal share of the modules: 356
+    # modules on 4 jobs took 13 s and 14 s of CPU, one subprocess per module 43 s and 122 s, with byte-identical stubs
+    # (measured 2026-12-10, macOS). Each module's stub is a file nothing else writes, so the jobs just run at the same
+    # time; a thread per subprocess is enough, the work is all in the children. Everything below this loop reads the
+    # files it wrote and stays sequential.
     modules = sorted(toolkit_of.items())
-    batch_size = max(1, args.batch_size)
-    batches = [[(f"nanocct._{tk}.{pkg}", out) for pkg, (tk, out) in modules[i:i + batch_size]]
-               for i in range(0, len(modules), batch_size)]
-    jobs, how = jobs_from_env(len(batches))
+    jobs, how = jobs_from_env(len(modules))
+    batches = [[(f"nanocct._{tk}.{pkg}", out) for pkg, (tk, out) in modules[i::jobs]] for i in range(jobs)]
     print(f"stubs: {len(modules)} modules in {len(batches)} batch{'' if len(batches) == 1 else 'es'}, "
           f"{jobs} job{'' if jobs == 1 else 's'} ({how})", file=sys.stderr)
     with ThreadPoolExecutor(jobs) as pool:

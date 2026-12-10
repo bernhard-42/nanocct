@@ -3,7 +3,8 @@
 # Nothing is built here. The wheels come from the cache build-wheels.yml saved for this exact commit
 # (nanocct-wheel-<platform>-<sha>), so what is released is what was built and tested. Hence the order:
 #
-#   1. run "Build wheels" on main (Actions tab -> Run workflow) and let it pass on all five platforms
+#   1. run "Build wheels" on main (Actions tab -> Run workflow) with tests = release, and let it pass on all six
+#      platforms (a dev run caches no wheel)
 #   2. either start this workflow by hand (Actions tab -> Release -> Run workflow, on main) with the tag to create and
 #      that commit (short or full SHA), or tag the commit and push the tag:  git tag v8.0.1.0 <sha> && git push origin v8.0.1.0
 #

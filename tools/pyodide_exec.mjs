@@ -1,8 +1,9 @@
-// Minimal Pyodide Node.js CLI runner for host-driven subprocess tests (test_import, test_lifetime,
-// test_memory_audit, test_leaks). Unlike Pyodide's python_cli_entry.mjs, this does NOT eagerly preload
-// every *.so in site-packages/nanocct.libs/ on startup: Emscripten's dylink.0 $ORIGIN loader resolves
-// only the shared libraries each test actually imports, cutting startup latency by ~3-4x on the full
-// 45-toolkit wheel and strictly exercising lazy loading.
+// Minimal Pyodide Node.js CLI runner (tools/pyodide-python): the one launcher of every Pyodide interpreter the build
+// starts -- stubs, make test inside Pyodide and the host-driven tests' children, nanocct-tests. Unlike Pyodide's
+// python_cli_entry.mjs, it lets CPython tear the modules down before nanobind's exit leak check (pyodide#6234, below),
+// and it does NOT eagerly preload every *.so in site-packages/nanocct.libs/ on startup: Emscripten's dylink.0 $ORIGIN
+// loader resolves only the shared libraries each script actually imports, cutting startup latency by ~3-4x on the
+// full 45-toolkit wheel and strictly exercising lazy loading.
 import { readdirSync, realpathSync, statSync } from "fs";
 import { dirname } from "path";
 

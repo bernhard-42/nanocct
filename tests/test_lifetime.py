@@ -59,25 +59,7 @@ face = TopoDS.Face(TopExp.TopExp_Explorer(box, TopAbs.TopAbs_FACE).Current())
 
 def _run(body: str, setup: str = "") -> subprocess.CompletedProcess:
     """One scenario in a fresh interpreter: `setup` builds the objects, `body` prints what the test checks."""
-    script = PRELUDE + setup + textwrap.dedent(body)
-    if PYTHON != sys.executable:
-        # Pyodide's Node.js runner (python_cli_entry.mjs) calls sys.modules.clear() before _Py_FinalizeEx()
-        # (pyodide#6234), leaving module<->type cycles alive past nanobind's exit leak check. Running the scenario
-        # inside a single namespace and clearing nanocct module dicts in `finally` emulates _PyImport_Cleanup while
-        # keeping real instance/keep_alive leak detection intact.
-        script = (
-            "import gc, sys\n"
-            "_ns = {}\n"
-            "try:\n"
-            f"    exec(compile({script!r}, '<lifetime>', 'exec'), _ns)\n"
-            "finally:\n"
-            "    _ns.clear()\n"
-            "    for _k, _m in list(sys.modules.items()):\n"
-            "        if _k.startswith('nanocct') and _m is not None:\n"
-            "            _m.__dict__.clear()\n"
-            "    gc.collect()\n"
-        )
-    return subprocess.run([PYTHON, "-c", script], capture_output=True, text=True,
+    return subprocess.run([PYTHON, "-c", PRELUDE + setup + textwrap.dedent(body)], capture_output=True, text=True,
                           cwd=ROOT, env=ENV, timeout=300)
 
 

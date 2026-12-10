@@ -51,7 +51,7 @@ def _first_failure(results: dict[str, subprocess.CompletedProcess]) -> str:
 
 
 def _run_all(statements: dict[str, str]) -> dict[str, subprocess.CompletedProcess]:
-    workers = min(CPUS, len(statements)) if PYTHON != sys.executable else min(16, len(statements))
+    workers = min(CPUS, 16, len(statements))
     with ThreadPoolExecutor(workers) as pool:
         futures = {name: pool.submit(_import, stmt) for name, stmt in statements.items()}
         return {name: f.result() for name, f in futures.items()}
@@ -108,7 +108,7 @@ def test_a_toolkit_imported_alone_resolves_the_instantiations_it_uses():
     all_proc = subprocess.run([PYTHON, "-c", _SCAN_ALL, *toolkits], capture_output=True, text=True, cwd=ROOT, timeout=300)
     assert all_proc.returncode == 0, all_proc.stderr
     everything = json.loads(all_proc.stdout)
-    workers = min(CPUS, 8) if PYTHON != sys.executable else 8
+    workers = min(CPUS, 8)
     with ThreadPoolExecutor(workers) as pool:
         futures = {tk: pool.submit(subprocess.run, [PYTHON, "-c", _SCAN_ALONE, tk], capture_output=True,
                                    text=True, cwd=ROOT, timeout=300) for tk in toolkits}
@@ -121,31 +121,11 @@ def test_a_toolkit_imported_alone_resolves_the_instantiations_it_uses():
         f"{tk}: {len(m)}, e.g. {m[:3]}" for tk, m in sorted(missing.items()))
 
 
-def _shim_subset(packages: dict[str, str]) -> list[str]:
-    """One representative package shim per toolkit plus every shim with a late R-LINK import (>1 _TK* import)."""
-    seen_tk: set[str] = set()
-    chosen: list[str] = []
-    pkg_root = ROOT / "src" / "nanocct"
-    for pkg, tk in sorted(packages.items()):
-        shim = pkg_root / f"{pkg}.py"
-        if not shim.is_file():
-            shim = pkg_root / pkg / "__init__.py"
-        has_late_import = shim.is_file() and len(set(re.findall(r"nanocct\._TK\w+", shim.read_text(encoding="utf-8")))) > 1
-        if tk not in seen_tk or has_late_import:
-            seen_tk.add(tk)
-            chosen.append(pkg)
-    return chosen
-
-
 def test_every_package_shim_imports_on_its_own():
     """The same for what a user actually writes -- `from nanocct.gp import gp_Pnt` -- including the packages whose
     shim carries a late R-LINK import (TKDE, TKDECascade, TKDEGLTF -> TKXSBase, which they link but cannot import
     while registering)."""
-    packages = _packages()
-    # Under cross-target Pyodide (~4s per fresh VM), test one shim per toolkit plus every late-import shim;
-    # test_typing.test_every_stub_member_exists_at_runtime already imports all 354 shims in-process.
-    names = _shim_subset(packages) if PYTHON != sys.executable else list(packages)
-    results = _run_all({pkg: f"import nanocct.{pkg}" for pkg in names})
+    results = _run_all({pkg: f"import nanocct.{pkg}" for pkg in _packages()})
     assert all(r.returncode == 0 for r in results.values()), "package shims that cannot stand alone:\n" + _first_failure(results)
 
 

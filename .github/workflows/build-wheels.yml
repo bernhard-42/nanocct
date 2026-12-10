@@ -33,6 +33,10 @@ on:
       linux_aarch64:       { description: "Linux aarch64 (ubuntu-24.04-arm)",       type: boolean, default: true }
       windows_amd64:       { description: "Windows amd64 (windows-2025)",           type: boolean, default: true }
       pyemscripten_wasm32: { description: "PyEmscripten wasm32 (ubuntu-24.04-arm)", type: boolean, default: true }
+      # release runs build123d's tests (all but the bicycle tire tutorial) and caches the wheels for release.yml; dev
+      # also leaves out its benchmarks, docs and example-mode tests (nanocct-tests' BUILD123D_MODE) and caches no wheel
+      tests: { description: "build123d tests: release = full, dev = fast, no wheels for a release", type: choice,
+               options: [release, dev], default: release }
 
 env:
   # Bump to throw away every deps cache without touching a build script.
@@ -44,9 +48,10 @@ env:
 
 jobs:
   # The platform table, filtered by the dispatch inputs. `platform` names the caches (deps-<platform>-...,
-  # nanocct-wheel-<platform>-<sha>); release.yml lists the same five. The architecture is the runner's: nothing
-  # cross-compiles. The Linux container image and the auditwheel tag follow `uname -m` (deps/run-manylinux.sh,
-  # Makefile ML_PLAT); macOS builds natively for the host arch. `deps` is what the deps cache holds.
+  # nanocct-wheel-<platform>-<sha>); release.yml lists the same six. The architecture is the runner's, and only
+  # PyEmscripten cross-compiles. The Linux container image and the auditwheel tag follow `uname -m`
+  # (deps/run-manylinux.sh, Makefile ML_PLAT); macOS builds natively for the host arch. `deps` is what the deps cache
+  # holds.
   select:
     name: select platforms
     runs-on: ubuntu-24.04
@@ -264,18 +269,20 @@ jobs:
       # just built: it goes into their wheels/ (else PyPI's release would be tested). nanocct-tests at the head of its
       # main, the log names the commit; the packages it installs from PyPI are listed by its `make env`. Before the
       # wheel cache, like the tests above. On PyEmscripten, tools/run_wasm_nanocct_tests.py runs both suites inside the
-      # Pyodide venv created by `make PLATFORM=wasm test`.
+      # Pyodide venv created by `make PLATFORM=wasm test`. BUILD123D_MODE is the run's `tests` input.
       - name: make tests (nanocct-tests)
+        env:
+          BUILD123D_MODE: ${{ inputs.tests }}
         run: |
           third="$(cd .. && pwd)/third-party"
           git clone --depth 1 https://github.com/bernhard-42/nanocct-tests.git "$third/nanocct-tests"
           echo "nanocct-tests $(git -C "$third/nanocct-tests" rev-parse HEAD)"
           if [ "${{ matrix.platform }}" = "pyemscripten-wasm32" ]; then
-            .venv-wasm/bin/python tools/run_wasm_nanocct_tests.py "$third/nanocct-tests"
+            .venv-wasm/bin/python tools/run_wasm_nanocct_tests.py "$third/nanocct-tests" --build123d-mode "$BUILD123D_MODE"
           else
             mkdir -p "$third/nanocct-tests/wheels"
             cp dist/nanocct-*.whl "$third/nanocct-tests/wheels/"
-            make -C "$third/nanocct-tests" tests
+            make -C "$third/nanocct-tests" tests BUILD123D_MODE="$BUILD123D_MODE"
           fi
 
       # No compact unwind entry of the x86_64 wheel may read a function's frame size from the wrong bytes: a C++ exception
@@ -286,10 +293,13 @@ jobs:
         run: .venv/bin/python tools/check_compact_unwind.py dist/nanocct-*.whl
 
       # ---- the wheel -----------------------------------------------------------------------------------------------
-      # enableCrossOsArchive: release.yml restores all five on one Ubuntu runner, and without it a cache saved on
+      # Only a release run caches the wheel: release.yml releases what is cached for a commit, so a wheel that ran only
+      # the dev subset of build123d's tests can never be released.
+      # enableCrossOsArchive: release.yml restores all six on one Ubuntu runner, and without it a cache saved on
       # Windows has a different cache version and cannot be restored anywhere else (actions/cache README). It is
-      # set on every platform so the five save/restore pairs are identical; off Windows it changes nothing.
+      # set on every platform so the six save/restore pairs are identical; off Windows it changes nothing.
       - name: Save wheel cache
+        if: inputs.tests == 'release'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
         with:
           path: dist/*.whl
@@ -299,7 +309,7 @@ jobs:
       - name: Summary
         run: |
           {
-            echo "### ${{ matrix.platform }}"
+            echo "### ${{ matrix.platform }} (tests: ${{ inputs.tests }})"
             echo '```'
             ls -l dist/*.whl
             echo '```'

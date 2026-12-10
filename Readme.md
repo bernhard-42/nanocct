@@ -44,7 +44,7 @@ _nanocct_ ships a few selected **AddOns** ([Design 7](https://github.com/bernhar
 
 ## Validation
 
-_nanocct_ **comes with its own test suite** of about 1 260 tests, run against the repaired wheel in a fresh environment by every build (`make test`), on all five platforms in CI. One test file per toolkit checks that the bindings behave as OCCT does; the generator itself is tested on synthetic headers that exercise its binding rules. Lifetime tests drop the owner or the result of every ownership rule in a fresh interpreter with the allocator's scribbling switched on, leak tests check that repeating each life cycle keeps memory flat, and the type stubs are checked with mypy and ty.
+_nanocct_ **comes with its own test suite** of about 1 260 tests, run against the repaired wheel in a fresh environment by every build (`make test`), on all six platforms in CI. One test file per toolkit checks that the bindings behave as OCCT does; the generator itself is tested on synthetic headers that exercise its binding rules. Lifetime tests drop the owner or the result of every ownership rule in a fresh interpreter with the allocator's scribbling switched on, leak tests check that repeating each life cycle keeps memory flat, and the type stubs are checked with mypy and ty.
 
 _nanocct_ is also **validated against real code.** The full test suites of nanocct-enabled versions of [build123d](https://github.com/gumyr/build123d) (2 780 tests), ocpsvg, ocp_gordon and ocp_tessellate run on _nanocct_ with the same outcome, test by test, as with the OCP bindings they were written for.
 

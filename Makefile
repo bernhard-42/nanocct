@@ -464,7 +464,8 @@ else ifeq ($(PLATFORM),wasm)
 	    rm -rf "$(ROOT)/.venv-pyodide-stubs"; \
 	    pyodide venv "$(ROOT)/.venv-pyodide-stubs"; \
 	    "$(ROOT)/.venv-pyodide-stubs/bin/pip" install -q "$$tmp"/repaired/nanocct-*.whl; \
-	    "$(WASM_PY)" -m generator.stubs --python "$(ROOT)/.venv-pyodide-stubs/bin/python" --batch-size 40'
+	    PYODIDE_PYTHON_EXEC="$(ROOT)/.venv-pyodide-stubs/bin/python" \
+	        "$(WASM_PY)" -m generator.stubs --python "$(ROOT)/tools/pyodide-python"'
 	$(RUN_SH) $(DEPS)/stage.sh $(BUILD_DIR) $(STAGE_DIR)
 else
 	$(CONTAINER) "cd /work && PYTHONPATH=/work/stage-ml $(ML_PY) -m generator.stubs"
@@ -475,6 +476,13 @@ endif
 # = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
 # Execute test
 # = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
+
+# The tests that start a child interpreter per test and check its output themselves (lifetime, memory audit, leak
+# growth): every platform runs them in parallel with pytest-xdist, and the rest of the suite serially in one pytest.
+# Their workers never import nanocct (the children do), so the leak check at interpreter exit loses nothing.
+PARALLEL_TESTS     := tests/test_lifetime.py tests/test_memory_audit.py tests/test_leaks.py
+SERIAL_TEST_ARGS   := tests -rs -p no:cacheprovider $(addprefix --ignore=,$(PARALLEL_TESTS))
+PARALLEL_TEST_ARGS := -rs -p no:cacheprovider -n auto $(PARALLEL_TESTS)
 
 test:
 	@# The suite runs against what ships: the repaired wheel from `make delocate`, installed into a venv of its own with
@@ -488,43 +496,41 @@ test:
 ifeq ($(PLATFORM),macos)
 	cd $(ROOT) && uv venv -q --clear -p $(PY_VERSION) $(TEST_VENV) \
 	    && uv pip install -q --python $(TEST_VENV)/bin/python --group dev $(DIST_DIR)/nanocct-*.whl
-	cd $(ROOT) && $(TEST_VENV)/bin/python tools/pytest_leakcheck.py tests -rs -p no:cacheprovider
+	cd $(ROOT) && $(TEST_VENV)/bin/python tools/pytest_leakcheck.py $(SERIAL_TEST_ARGS)
+	cd $(ROOT) && $(TEST_VENV)/bin/python tools/pytest_leakcheck.py $(PARALLEL_TEST_ARGS)
 else ifeq ($(PLATFORM),windows)
 	cd $(ROOT) && uv venv -q --clear -p $(PY_VERSION) $(TEST_VENV) \
 	    && uv pip install -q --python "$(TEST_VENV)/Scripts/python.exe" --group dev $(DIST_DIR)/nanocct-*.whl
-	cd $(ROOT) && "$(TEST_VENV)/Scripts/python.exe" tools/pytest_leakcheck.py tests -rs -p no:cacheprovider
+	cd $(ROOT) && "$(TEST_VENV)/Scripts/python.exe" tools/pytest_leakcheck.py $(SERIAL_TEST_ARGS)
+	cd $(ROOT) && "$(TEST_VENV)/Scripts/python.exe" tools/pytest_leakcheck.py $(PARALLEL_TEST_ARGS)
 else ifeq ($(PLATFORM),wasm)
+	@# The serial part runs on two interpreters: Pyodide runs it with the command of the other platforms; the tests that
+	@# cannot run inside it skip themselves there -- they start subprocesses, or run libclang, nanobind's sources, mypy
+	@# and ty -- and the host runs exactly those. The parallel part runs on the host as everywhere; every test starts
+	@# Pyodide as its child (NANOCCT_TEST_PYTHON).
+	@# Every Pyodide interpreter is started by tools/pyodide-python (tools/pyodide_exec.mjs, PYODIDE_PYTHON_EXEC).
 	bash -c 'set -euo pipefail; source "$(DEPS)/wasm-env.sh"; cd "$(ROOT)"; \
 	    rm -rf "$(WASM_TEST_VENV)"; \
 	    pyodide venv "$(WASM_TEST_VENV)"; \
 	    "$(WASM_TEST_VENV)/bin/pip" install -q "$(DIST_DIR)"/nanocct-*.whl pytest numpy packaging typing-extensions; \
-	    "$(WASM_PY)" tools/pytest_leakcheck.py --python "$(WASM_TEST_VENV)/bin/python" tests -rs -p no:cacheprovider \
-	        --ignore=tests/test_generator.py --ignore=tests/test_nanobind_api.py \
-	        --ignore=tests/test_import.py --ignore=tests/test_lifetime.py \
-	        --ignore=tests/test_memory_audit.py --ignore=tests/test_leaks.py \
-	        -k "not test_type_checker_reports_exactly_the_marked_lines and not test_stub_errors_do_not_grow"; \
+	    export PYTHONUNBUFFERED=1 PYODIDE_PYTHON_EXEC="$(WASM_TEST_VENV)/bin/python"; \
+	    "$(WASM_PY)" tools/pytest_leakcheck.py --python "$(ROOT)/tools/pyodide-python" $(SERIAL_TEST_ARGS); \
 	    uv venv -q --clear -p "$(PY_VERSION)" "$(WASM_HOST_TEST_VENV)"; \
-	    uv pip install -q --python "$(WASM_HOST_TEST_VENV)/bin/python" --group dev numpy pytest-xdist; \
+	    uv pip install -q --python "$(WASM_HOST_TEST_VENV)/bin/python" --group dev numpy; \
 	    pyodide_site=$$(echo "$(WASM_TEST_VENV)"/lib/python*/site-packages); \
 	    host_site=$$(echo "$(WASM_HOST_TEST_VENV)"/lib/python*/site-packages); \
 	    cp -a "$$pyodide_site"/nanocct "$$pyodide_site"/nanocct-*.dist-info "$$host_site/"; \
-	    PYTHONUNBUFFERED=1 \
-	    NANOCCT_CLANG_ARGS="$$NANOCCT_WASM_CLANG_ARGS" \
-	    PYODIDE_PYTHON_EXEC="$(WASM_TEST_VENV)/bin/python" \
-	    NANOCCT_TEST_PYTHON="$(ROOT)/tools/pyodide-python" \
-	        "$(WASM_HOST_TEST_VENV)/bin/python" -m pytest -rs -p no:cacheprovider \
-	        tests/test_generator.py tests/test_nanobind_api.py tests/test_import.py; \
-	    PYTHONUNBUFFERED=1 \
-	    PYODIDE_PYTHON_EXEC="$(WASM_TEST_VENV)/bin/python" \
-	    NANOCCT_TEST_PYTHON="$(ROOT)/tools/pyodide-python" \
-	        "$(WASM_HOST_TEST_VENV)/bin/python" -m pytest -n auto -rs -p no:cacheprovider \
-	        tests/test_lifetime.py tests/test_memory_audit.py tests/test_leaks.py; \
-	    "$(WASM_HOST_TEST_VENV)/bin/python" -m pytest -rs -p no:cacheprovider \
-	        tests/test_typing.py -k "test_type_checker_reports_exactly_the_marked_lines or test_stub_errors_do_not_grow"'
+	    export NANOCCT_CLANG_ARGS="$$NANOCCT_WASM_CLANG_ARGS" NANOCCT_TEST_PYTHON="$(ROOT)/tools/pyodide-python"; \
+	    "$(WASM_HOST_TEST_VENV)/bin/python" tools/pytest_leakcheck.py -rs -p no:cacheprovider \
+	        tests/test_generator.py tests/test_nanobind_api.py tests/test_import.py \
+	        tests/test_typing.py::test_type_checker_reports_exactly_the_marked_lines \
+	        tests/test_typing.py::test_stub_errors_do_not_grow; \
+	    "$(WASM_HOST_TEST_VENV)/bin/python" tools/pytest_leakcheck.py $(PARALLEL_TEST_ARGS)'
 else
 	$(CONTAINER) "cd /work && uv venv -q --clear -p $(ML_SYSPY) /work/.venv-test-ml \
 	    && uv pip install -q --python /work/.venv-test-ml/bin/python --group dev /work/dist/nanocct-*.whl \
-	    && xvfb-run -a /work/.venv-test-ml/bin/python tools/pytest_leakcheck.py tests -rs -p no:cacheprovider"
+	    && xvfb-run -a /work/.venv-test-ml/bin/python tools/pytest_leakcheck.py $(SERIAL_TEST_ARGS) \
+	    && /work/.venv-test-ml/bin/python tools/pytest_leakcheck.py $(PARALLEL_TEST_ARGS)"
 endif
 
 
