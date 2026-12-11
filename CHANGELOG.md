@@ -10,7 +10,7 @@
 **New features:**
 
 - A sixth wheel, for WebAssembly: `nanocct-<version>-cp312-abi3-pyemscripten_2026_0_wasm32.whl` (PEP 776, PEP 783), built for Pyodide 314.0.8 (CPython 3.14). OCCT's visualization is built for GLES2 there (WebGL 2): the `OpenGl` package comes from `TKOpenGles` and is imported as `nanocct.OpenGl` as everywhere else. `make PLATFORM=wasm` builds it (docs/Build.md); contributed by jdegenstein ([#4](https://github.com/build123d/nanocct/pull/4))
-- The CI makes the six wheels of a commit downloadable before a release: the workflow "Wheels as artifacts" uploads the wheels "Build wheels" cached for that commit, the same files a release attaches, as artifacts of its run
+- The CI makes its wheels downloadable before a release: every "Build wheels" run uploads each platform's tested wheel as an artifact of the run, kept 7 days
 
 ## v8.0.2.1 (2026-11-30)
 
