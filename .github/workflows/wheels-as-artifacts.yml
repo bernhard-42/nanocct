@@ -1,0 +1,87 @@
+# Make the six nanocct wheels of a commit downloadable as artifacts of this run, to test one or all before a release.
+#
+# Nothing is built here. The wheels come from the cache build-wheels.yml saved for this exact commit
+# (nanocct-wheel-<platform>-<sha>), the same cache release.yml attaches to a release -- so what is tested here is what
+# would be released. Hence the order:
+#
+#   1. run "Build wheels" on main (Actions tab -> Run workflow) with tests = release (a dev run caches no wheel)
+#   2. start this workflow by hand (Actions tab -> Wheels as artifacts -> Run workflow, on main) with that commit
+#      (short or full SHA), or:  gh workflow run wheels-as-artifacts.yml -f commit=<sha>
+#   3. download all six wheels:  gh run download <run-id>    or one:  gh run download <run-id> -n <wheel file name>
+#
+# A run can restore caches of its own branch and of the default branch only, and GitHub drops a cache not read for
+# 7 days -- so the build must have run on main within the last week. Each platform is its own job: a missing wheel
+# fails that job only, the others are still uploaded.
+name: Wheels as artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Commit whose cached wheels to upload (short or full SHA; built by \"Build wheels\" on main)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # The cache keys need the full SHA, so a short one is resolved through the GitHub API.
+  commit:
+    name: Resolve commit
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Full SHA
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$INPUT_COMMIT" --jq .sha)
+          echo "uploading the wheels of $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  wheel:
+    name: ${{ matrix.platform }}
+    needs: commit
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-arm64, macos-x86_64, linux-x86_64, linux-aarch64, windows-amd64, pyemscripten-wasm32]
+    steps:
+      # path and enableCrossOsArchive must match the save step in build-wheels.yml exactly: both go into the cache
+      # version, and a different spelling is a different cache.
+      - name: Restore wheel
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
+        with:
+          path: dist/*.whl
+          key: nanocct-wheel-${{ matrix.platform }}-${{ needs.commit.outputs.sha }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      # archive: false uploads one file as it is, not zipped, under its own name -- so exactly one wheel must be there
+      - name: One wheel
+        id: wheel
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          found=(dist/*.whl)
+          if [ "${#found[@]}" -ne 1 ]; then
+            echo "expected exactly one wheel in dist/, found ${#found[@]}" >&2
+            exit 1
+          fi
+          ls -l "${found[0]}"
+          sha256sum "${found[0]}"
+          echo "path=${found[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
+        with:
+          path: ${{ steps.wheel.outputs.path }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
