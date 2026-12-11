@@ -275,7 +275,7 @@ jobs:
           BUILD123D_MODE: ${{ inputs.tests }}
         run: |
           third="$(cd .. && pwd)/third-party"
-          git clone --depth 1 https://github.com/bernhard-42/nanocct-tests.git "$third/nanocct-tests"
+          git clone --depth 1 https://github.com/build123d/nanocct-tests.git "$third/nanocct-tests"
           echo "nanocct-tests $(git -C "$third/nanocct-tests" rev-parse HEAD)"
           if [ "${{ matrix.platform }}" = "pyemscripten-wasm32" ]; then
             .venv-wasm/bin/python tools/run_wasm_nanocct_tests.py "$third/nanocct-tests" --build123d-mode "$BUILD123D_MODE"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run bernhard-42/nanocct-tests (occt-tests and build123d-tests) inside the Pyodide venv, as its Makefile runs them on
+"""Run build123d/nanocct-tests (occt-tests and build123d-tests) inside the Pyodide venv, as its Makefile runs them on
 the other platforms: the GTests in one pytest, build123d through nanocct-tests' scripts/build123d_tests.py, and
 build123d with what nanocct-tests installs for it -- build123d's own requirements and development extra, the ports
 (PORT_INSTALL) and DUAL, read from nanocct-tests itself. What cannot be installed in Pyodide differs, and nothing
@@ -164,7 +164,7 @@ def run_build123d_tests(tests_repo: Path, env: dict[str, str], mode: str) -> Non
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("tests_repo", type=Path, help="Path to cloned bernhard-42/nanocct-tests repository")
+    parser.add_argument("tests_repo", type=Path, help="Path to cloned build123d/nanocct-tests repository")
     parser.add_argument("--only", choices=("occt", "build123d"), help="Run only one third-party suite")
     parser.add_argument("--build123d-mode", choices=("release", "dev"), default="release",
                         help="nanocct-tests' BUILD123D_MODE: release runs all of build123d's tests, dev the fast subset")

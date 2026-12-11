@@ -12,7 +12,7 @@ ROOT = Path(__file__).parents[1]
 # the tracked, hand-written documents
 DOCUMENTS = [ROOT / "Readme.md", ROOT / "Pythonic-OCCT.md", ROOT / "CHANGELOG.md", *sorted((ROOT / "docs").glob("*.md")),
              ROOT / "licenses" / "README.md"]
-REPOSITORY = "https://github.com/bernhard-42/nanocct/blob/main/"
+REPOSITORY = "https://github.com/build123d/nanocct/blob/main/"
 
 FENCE = re.compile(r"^(```|~~~).*?^\1", re.S | re.M)
 HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", re.M)
