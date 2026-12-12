@@ -6,6 +6,7 @@
 
 - The repository moved to the build123d organization: <https://github.com/build123d/nanocct> (the old address redirects)
 - Building from source needs CMake 3.26 or newer, and `CMakeLists.txt` says so. It required 3.20, but the stable-ABI module (FindPython's `Development.SABIModule`) exists only since CMake 3.26, so CMake 3.20 to 3.25 stopped with "Could NOT find Python (missing: Development.SABIModule)"
+- build123d runs on nanocct since its `main` of 2026-12-11, so the CI's third-party suites (nanocct-tests) test build123d's current `main` unchanged, with ocpsvg and ocp_gordon from PyPI, instead of a pinned commit ported by a patch
 
 **New features:**
 

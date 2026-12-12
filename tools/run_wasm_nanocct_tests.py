@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run build123d/nanocct-tests (occt-tests and build123d-tests) inside the Pyodide venv, as its Makefile runs them on
 the other platforms: the GTests in one pytest, build123d through nanocct-tests' scripts/build123d_tests.py, and
-build123d with what nanocct-tests installs for it -- build123d's own requirements and development extra, the ports
-(PORT_INSTALL) and DUAL, read from nanocct-tests itself. What cannot be installed in Pyodide differs, and nothing
-else: lib3mf (and py-lib3mf) is replaced by lib3mf-OCP.wasm, and vtk has no WebAssembly wheel (build123d's VTK tests
-skip themselves without it).
+build123d, checked out by nanocct-tests' build123d-source target, with what nanocct-tests installs for it -- build123d's
+own requirements and development extra, and DUAL, read from nanocct-tests itself. What cannot be installed in Pyodide
+differs, and nothing else: lib3mf (and py-lib3mf) is replaced by lib3mf-OCP.wasm, and vtk has no WebAssembly wheel
+(build123d's VTK tests skip themselves without it).
 
 Usage:
     .venv-wasm/bin/python tools/run_wasm_nanocct_tests.py <path-to-nanocct-tests> [--only occt|build123d]
@@ -42,10 +42,7 @@ WASM_REPLACEMENTS = ["lib3mf-OCP.wasm"]    # the cp314-pyemscripten_2026_0_wasm3
 
 # Deselected build123d tests on PyEmscripten Wasm:
 # - isolated_between_threads: 2 ThreadPoolExecutor tests in test_build_scope.py (Pyodide has no pthreads).
-# - test_double_tangent_arc: upstream build123d bug in Edge.common_plane() (src/build123d/topology/one_d.py:1125
-#   `points = list(set(points))`) where 32-bit wasm32 tuple hash order flips coplane.z_dir, swapping Keep.TOP /
-#   Keep.BOTTOM in DoubleTangentArc.
-BUILD123D_DESELECT = "not isolated_between_threads and not test_double_tangent_arc"
+BUILD123D_DESELECT = "not isolated_between_threads"
 
 
 def load_wasm_env() -> dict[str, str]:
@@ -73,10 +70,15 @@ def make_variable(tests_repo: Path, name: str) -> list[str]:
     return shlex.split(out)
 
 
+def build123d_pyproject(tests_repo: Path) -> dict:
+    """build123d's pyproject.toml, in the checkout nanocct-tests made."""
+    return tomllib.loads((tests_repo / "sources" / "build123d" / "pyproject.toml").read_text())
+
+
 def build123d_requirements(tests_repo: Path) -> list[str]:
     """build123d's requirements and development extra, as `-e "sources/build123d[development]"` installs them on the
     other platforms, without those that have no WebAssembly wheel and with their replacements."""
-    project = tomllib.loads((tests_repo / "sources" / "build123d" / "pyproject.toml").read_text())["project"]
+    project = build123d_pyproject(tests_repo)["project"]
     requirements = [*project["dependencies"], *project["optional-dependencies"]["development"]]
     kept = [r for r in requirements if canonicalize_name(Requirement(r).name) not in NO_WASM_WHEEL]
     return [*kept, *WASM_REPLACEMENTS]
@@ -89,20 +91,19 @@ def run_occt_tests(tests_repo: Path, env: dict[str, str]) -> None:
 
 
 def prepare_build123d(tests_repo: Path, env: dict[str, str]) -> Path:
-    """Patch build123d and its ports and install them, with nanocct-tests' requirements, into .venv-pyodide-test."""
+    """Check out build123d (nanocct-tests' build123d-source target) and install it, with nanocct-tests' requirements,
+    into .venv-pyodide-test."""
     print("=== nanocct-tests: preparing build123d for Pyodide Wasm ===", flush=True)
-    subprocess.run(
-        ["make", "-C", str(tests_repo), "sources/build123d/.patched", "sources/ports/.patched"],
-        env=env,
-        check=True,
-    )
-    ports = [str(tests_repo / p) for p in make_variable(tests_repo, "PORT_INSTALL")]
+    subprocess.run(["make", "-C", str(tests_repo), "build123d-source"], env=env, check=True)
     dual = make_variable(tests_repo, "DUAL")
     b3d_dir = tests_repo / "sources" / "build123d"
-    # the build tools first: Pyodide's pip builds the ports and build123d without build isolation
-    subprocess.run([str(PYODIDE_PIP), "install", "-q", "setuptools", "wheel"], env=env, check=True)
+    # build123d's build requirements first (setuptools_scm among them, which takes the version from the checkout's
+    # git tags): Pyodide's pip builds build123d without build isolation. That pip runs in the host Python
+    # (pyodide-build's venv), so the build backend can run git.
+    build_requires = build123d_pyproject(tests_repo)["build-system"]["requires"]
+    subprocess.run([str(PYODIDE_PIP), "install", "-q", *build_requires], env=env, check=True)
     subprocess.run(
-        [str(PYODIDE_PIP), "install", "-q", "--no-build-isolation", *ports, *dual,
+        [str(PYODIDE_PIP), "install", "-q", "--no-build-isolation", *dual,
          *build123d_requirements(tests_repo), "pytest"],
         env=env,
         check=True,

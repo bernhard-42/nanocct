@@ -85,7 +85,7 @@ brep = BRepTools.Write_s(shape)                 # a BREP in memory, as str
 
 ## How to start with build123d on nanocct
 
-[nanocct-tests](https://github.com/build123d/nanocct-tests) sets up a Python environment with nanocct, build123d and the packages build123d and its viewer build on, ported to nanocct, and runs their test suites:
+[nanocct-tests](https://github.com/build123d/nanocct-tests) sets up a Python environment with nanocct, build123d (its current `main`, which runs on nanocct) and the packages build123d and its viewer build on, and runs their test suites:
 
 ```bash
 git clone https://github.com/build123d/nanocct-tests
