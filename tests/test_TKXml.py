@@ -46,7 +46,7 @@ def test_document_with_a_shape_round_trips_as_xml(app):
     root = ET.fromstring(data)
     assert root.attrib["format"] == "XmlOcaf"
     assert [child.tag.split("}")[-1] for child in root] == ["info", "comments", "label", "shapes"]   # the shape section
-    status, again = app.Open(io.BytesIO(data))
+    status, again = app.Open(io.BytesIO(data), None)
     assert status == PCDM.PCDM_RS_OK
     label = again.Main().FindChild(1)
     named = label.FindAttribute(TNaming.TNaming_NamedShape.GetID_s())[1]
@@ -64,7 +64,7 @@ def test_file_form(app, tmp_path):
     path = tmp_path / "doc.xml"                              # the XmlOcaf extension
     assert app.SaveAs(doc, TCollection_ExtendedString(str(path))) == PCDM.PCDM_SS_OK
     assert path.read_bytes() == app.SaveAs(doc)[1]
-    assert PCDM.PCDM_ReadWriter.FileFormat_s(io.BytesIO(path.read_bytes()))[0].ToExtString() == "XmlOcaf"
+    assert PCDM.PCDM_ReadWriter.FileFormat_s(io.BytesIO(path.read_bytes()), None)[0].ToExtString() == "XmlOcaf"
     other = TDocStd.TDocStd_Application()
     XmlDrivers.XmlDrivers.DefineFormat_s(other)
     status, again = other.Open(TCollection_ExtendedString(str(path)))

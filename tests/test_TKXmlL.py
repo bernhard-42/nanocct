@@ -43,7 +43,7 @@ def test_xml_document_round_trips_through_bytes(app):
     assert data.startswith(b'<?xml version="1.0" encoding="UTF-8"?>')
     root = ET.fromstring(data)                                # a serialised XML document is bytes; etree accepts it as such
     assert root.tag == "{http://www.opencascade.org/OCAF/XML}document" and root.attrib["format"] == "XmlLOcaf"
-    status, again = app.Open(io.BytesIO(data))
+    status, again = app.Open(io.BytesIO(data), None)
     assert status == PCDM.PCDM_RS_OK
     label = again.Main().FindChild(1)
     assert label.FindAttribute(TDataStd.TDataStd_Name.GetID_s())[1].Get().ToExtString() == "pärt"
@@ -56,7 +56,7 @@ def test_xml_file_form_and_format_detection(app, tmp_path):
     path = tmp_path / "doc.xmll"                              # the XmlLOcaf extension (XmlLDrivers.cxx:95); another one is appended
     assert app.SaveAs(doc, TCollection_ExtendedString(str(path))) == PCDM.PCDM_SS_OK
     assert path.read_bytes() == app.SaveAs(doc)[1]
-    assert PCDM.PCDM_ReadWriter.FileFormat_s(io.BytesIO(path.read_bytes()))[0].ToExtString() == "XmlLOcaf"
+    assert PCDM.PCDM_ReadWriter.FileFormat_s(io.BytesIO(path.read_bytes()), None)[0].ToExtString() == "XmlLOcaf"
     other = TDocStd.TDocStd_Application()
     XmlLDrivers.XmlLDrivers.DefineFormat_s(other)
     status, again = other.Open(TCollection_ExtendedString(str(path)))

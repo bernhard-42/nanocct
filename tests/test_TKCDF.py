@@ -80,7 +80,7 @@ def test_pcdm_format_detection_from_bytes():
     same entry points read binary and XML OCAF documents. The XML header is detected by PCDM::FileDriverType (PCDM.cxx:82)
     and the format by the `document` element's attribute (PCDM_ReadWriter.cxx:211-233)."""
     xml = b'<?xml version="1.0" encoding="UTF-8"?>\n<document format="XmlOcaf" xmlns="http://www.opencascade.org/OCAF/XML"><info/></document>\n'
-    fmt, data = PCDM.PCDM_ReadWriter.FileFormat_s(io.BytesIO(xml))       # handle<Storage_Data>& out: null (None) on the XML path
+    fmt, data = PCDM.PCDM_ReadWriter.FileFormat_s(io.BytesIO(xml), None)   # handle<Storage_Data>& in/out: stays null (None) on the XML path
     assert fmt.ToExtString() == "XmlOcaf" and data is None
     assert PCDM.PCDM.FileDriverType_s(io.BytesIO(xml)) == (PCDM.PCDM_TOFD_XmlFile, None)
     assert PCDM.PCDM.FileDriverType_s(io.BytesIO(b"garbage")) == (PCDM.PCDM_TOFD_Unknown, None)

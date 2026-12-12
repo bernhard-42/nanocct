@@ -576,7 +576,7 @@ class Emitter:
             body.insert(0, self._stale_check(m).strip())
         body += [f"{p.type} {p.name}[{p.array_len}]{{}};" if p.array_len > 0 else f"{_strip_ref(p.type)} {p.name}{{}};"
                  for p in outs if not p.is_inout]
-        # R-FIXED-ARRAY: a const T[N] parameter is copied from the std::array into a C array for the call
+        # R-FIXED-ARRAY: a const T[N] parameter (or an in/out T[N], R-INOUT) is copied from the std::array into a C array for the call
         body += [f"{p.type} {p.name}_arr[{p.array_len}]; std::copy({p.name}.begin(), {p.name}.end(), {p.name}_arr);" for p in ins if p.array_len > 0]
         # streams: an ostream& parameter becomes a returned str; an istream&/stringstream parameter takes a text file-like
         # object (nanocct::TextInput caster in nanocct_casters.h: typing.TextIO, never a str -- that would collide with the
@@ -598,7 +598,7 @@ class Emitter:
                               else f"{p.name}_wrap" if p.stream_wrapper                  # R-STREAM-WRAPPER
                               else f"{p.name}_stream" if p.stream != StreamKind.NONE
                               else _mi_call(p) if p.mi_ref                                 # R-MI-REF
-                              else f"{p.name}_arr" if p.array_len > 0 and not p.is_out else p.name for p in m.params)
+                              else f"{p.name}_arr" if p.array_len > 0 and (not p.is_out or p.is_inout) else p.name for p in m.params)
         # R-NULL: the call goes to OCCT as is, here and through a member pointer (_method) -- no null-input guard; OCCT's
         # behaviour on a null argument stays OCCT's
         if cls is None:
@@ -654,8 +654,9 @@ class Emitter:
         else:
             body.append(f"{callee};")
         for p in outs:
-            if p.array_len > 0:                # R-FIXED-ARRAY out: N values back as a list
-                body.append(f"std::array<{p.type}, {p.array_len}> {p.name}_out; std::copy(std::begin({p.name}), std::end({p.name}), {p.name}_out.begin());")
+            if p.array_len > 0:                # R-FIXED-ARRAY out: N values back as a list (in/out: from the copy the call changed)
+                src = f"{p.name}_arr" if p.is_inout else p.name
+                body.append(f"std::array<{p.type}, {p.array_len}> {p.name}_out; std::copy(std::begin({src}), std::end({src}), {p.name}_out.begin());")
         results += [f"{p.name}_out" if p.array_len > 0 else p.name for p in outs]
         # R-STREAM-IN: the file-like object moves on by what the call read (an exception leaves it where it was)
         body += [f"nanocct::advance({p.name}, {p.name}_stream);" for p in m.params if p.stream == StreamKind.IN]

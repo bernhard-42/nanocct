@@ -82,6 +82,7 @@ brep = BRepTools.Write_s(shape)                 # a BREP in memory, as str
 - Built and tested on five platforms: macOS arm64 and x86_64, Linux x86_64 and aarch64 (`manylinux_2_28`) and Windows x64. The wheels bundle OCCT, FreeType and FreeImage; the only Python dependency is numpy.
 - Install it from PyPI with `pip install nanocct`, download the wheels from the [release page](https://github.com/build123d/nanocct/releases), or build them from source with the `Makefile`. [Design 8](https://github.com/build123d/nanocct/blob/main/docs/Build.md)
 - Porting from OCP: [Design 10](https://github.com/build123d/nanocct/blob/main/docs/Porting.md)
+- Breaking changes in 8.0.2.2: out-parameters that OCCT also reads are arguments again (R-INOUT), so the signatures of 330 members changed. Each one, before and after, is in [BREAKING-CHANGES-8.0.2.2.md](https://github.com/build123d/nanocct/blob/main/BREAKING-CHANGES-8.0.2.2.md)
 
 ## How to start with build123d on nanocct
 

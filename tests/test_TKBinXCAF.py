@@ -80,7 +80,7 @@ def test_a_product_structure_round_trips_through_bytes(application):
     assert status == PCDM_SS_OK
     assert data[:7] == b"BINFILE"
 
-    read_status, reloaded = application.Open(io.BytesIO(data))
+    read_status, reloaded = application.Open(io.BytesIO(data), None)
     assert read_status == PCDM_RS_OK
     shapes = XCAFDoc_DocumentTool.ShapeTool_s(reloaded.Main())
     colors = XCAFDoc_DocumentTool.ColorTool_s(reloaded.Main())
@@ -133,7 +133,7 @@ def test_the_file_form_is_the_same_bytes_and_needs_the_xbf_extension(tmp_path, a
 def test_the_format_is_detected_from_the_bytes(application):
     """PCDM_ReadWriter.FileFormat_s sniffs the format out of the document stream, as it does for BinOcaf and XmlOcaf."""
     _, data = application.SaveAs(_assembly_document(application))
-    fmt, _storage = PCDM_ReadWriter.FileFormat_s(io.BytesIO(data))
+    fmt, _storage = PCDM_ReadWriter.FileFormat_s(io.BytesIO(data), None)
     assert fmt.ToExtString() == "BinXCAF"
 
 

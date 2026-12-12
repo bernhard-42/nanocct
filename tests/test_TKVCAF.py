@@ -26,17 +26,17 @@ def _document():
 
 
 def test_driver_table_builds_ais_objects_from_labels():
-    """TPrsStd_Driver::Update(label, handle<AIS_InteractiveObject>&) -> (ok, ais) (R-OUT-HANDLE), downcast to the AIS class
-    the driver creates."""
+    """TPrsStd_Driver::Update(label, handle<AIS_InteractiveObject>& ais) -> (ok, ais), ais in/out (R-INOUT: an AIS object
+    given is updated, None makes the driver create one), downcast to the AIS class the driver creates."""
     doc, label, box = _document()
     table = TPrsStd.TPrsStd_DriverTable.Get_s()
     found, driver = table.FindDriver(TNaming.TNaming_NamedShape.GetID_s())
     assert found is True and type(driver) is TPrsStd.TPrsStd_NamedShapeDriver
-    ok, ais = driver.Update(label)
+    ok, ais = driver.Update(label, None)
     assert ok is True and type(ais) is AIS.AIS_Shape and ais.Shape().IsSame(box)
     point_label = doc.Main().FindChild(2, True)
     TDataXtd.TDataXtd_Point.Set_s(point_label, gp.gp_Pnt(1.0, 2.0, 3.0))
-    ok, ais = table.FindDriver(TDataXtd.TDataXtd_Point.GetID_s())[1].Update(point_label)
+    ok, ais = table.FindDriver(TDataXtd.TDataXtd_Point.GetID_s())[1].Update(point_label, None)
     assert ok is True and type(ais) is AIS.AIS_Point
 
 
@@ -72,6 +72,9 @@ def test_presentation_attribute_without_display():
 def test_report_has_only_the_expected_omissions():
     lines = [line for line in REPORT.read_text().splitlines() if not line.startswith("#")]
     assert {line.split("\t")[0] for line in lines} == {"overload-collision"}
-    # the deprecated out-param twins of TPrsStd_ConstraintTools::Compute*(constraint) carry the typed suffix; the modern
-    # by-value overload keeps the name
-    assert "ComputeDistance_s" in dir(TPrsStd.TPrsStd_ConstraintTools) and "ComputeDistance_s__AIS_InteractiveObject" in dir(TPrsStd.TPrsStd_ConstraintTools)
+    # the deprecated twins of TPrsStd_ConstraintTools::Compute*(constraint) take their handle<AIS_InteractiveObject>& in
+    # (R-INOUT: an AIS object given is updated in place), so they no longer collide with the modern by-value overload
+    names = [n for n in dir(TPrsStd.TPrsStd_ConstraintTools) if n.startswith("ComputeDistance")]
+    assert names == ["ComputeDistance_s"] and [s[0].split("(")[1].split(")")[0] for s in TPrsStd.TPrsStd_ConstraintTools.ComputeDistance_s.__nb_signature__] == [
+        "aConst: nanocct.TDataXtd.TDataXtd_Constraint | None",
+        "aConst: nanocct.TDataXtd.TDataXtd_Constraint | None, anAIS: nanocct.AIS.AIS_InteractiveObject | None"]

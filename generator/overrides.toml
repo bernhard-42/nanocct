@@ -1,50 +1,346 @@
 # Hand-maintained exceptions to the generator's generic rules. Keep this file small; every entry
 # is a documented deviation from the "derive everything from the headers" principle.
 
-# R-INOUT: methods whose non-const reference parameters of primitive or handle<T> type are in/out: the value is
-# read AND written (e.g. transform coordinates in place, replace a curve by its extended version). The
-# default rule treats such parameters as pure outputs (dropped from the Python signature, returned in a
-# tuple). Listed methods keep them as inputs and still return the updated values. Each entry was checked
-# against the .cxx body (the parameter is read before it is assigned).
-# Entries are glob patterns on the qualified name: "gp_Trsf::Transforms", "*::InitFromJson", "DE*_Provider::Read".
-inout = [
-    "gp_Trsf::Transforms",
-    "gp_Trsf2d::Transforms",
-    "gp_GTrsf::Transforms",
-    "gp_GTrsf2d::Transforms",
-    "Geom_Transformation::Transforms",     # forwards its double& to gp_Trsf::Transforms (Geom_Transformation.hxx:193-195)
-    "Geom2d_Transformation::Transforms",   # forwards to gp_Trsf2d::Transforms (Geom2d_Transformation.cxx:155-158)
-    "Bnd_Sphere::IsOut",                   # double& theMaxDist: compared, then lowered (Bnd_Sphere.cxx:113, 119)
-    "ElCLib::AdjustPeriodic",              # double& U1, U2: moved into the period from their incoming values (ElCLib.cxx:139)
-    "BVH_BuildQueue::Fetch",               # bool& wasBusy: the caller's state from the last call (BVH_BuildQueue.hxx:76, 86)
-    "Hermit::Solutionbis",                 # double& Knotmin, Knotmax: some branches set only one (Hermit.cxx:1190-1204)
-    "*::InitFromJson",      # int& theStreamPos: the position to start reading at (1), advanced by the call (every class with DumpJson)
-    "Font_FontMgr::FindFont",   # Font_FontAspect& theFontAspect: the aspect to look for, replaced when an alias maps to another style (Font_FontMgr.cxx:1060, doc [in][out])
-    # handle<T>& parameters that are read and replaced (GeomLib.cxx, GeomConvert.cxx, Geom2dConvert.cxx, 2026-09-21)
-    "GeomLib::AdjustExtremity",            # Curve: converted to a BSpline, adjusted, assigned back
-    "GeomLib::ExtendCurveToPoint",         # Curve: extended in place
-    "GeomLib::ExtendSurfByLength",         # Surf: extended in place
-    "GeomLib::CancelDenominatorDerivative",# BSurf: modified in place (ExchangeUV)
-    "GeomConvert::C0BSplineToC1BSplineCurve",   # BS: split and re-concatenated, assigned back
-    "Geom2dConvert::C0BSplineToC1BSplineCurve", # BS: same
-    "*::ReadCompleteInfo",                 # handle<Storage_Data>& theData: used when non-null, created otherwise (Storage_BaseDriver, FSD_File, FSD_BinaryFile)
-    "ChFi3d_PerformElSpine",               # handle<ChFiDS_ElSpine>& HES, handle<ChFiDS_Spine>& Spine: the guide to fill and the spine to
-                                           # read (`*HES`, Spine->NbEdges(), ->Index, ->D1; neither assigned, ChFi3d_Builder_0.cxx:4813ff)
-    # handle<XSControl_WorkSession>& theWS of the DataExchange providers: documented @param[in], read by the call
-    # (personizeWS: theWS->NormAdaptor(), DESTEP_Provider.cxx:692-707) and replaced only when it is null (2026-09-22)
-    "DE_Provider::Read",
-    "DE_Provider::Write",
-    "DE_Wrapper::Read",
-    "DE_Wrapper::Write",
-    # ... and in every format provider, which all repeat that body verbatim (DESTEP, DEIGES, DESTL, DEOBJ, DEPLY,
-    # DEGLTF, DEVRML): entries are glob patterns on the qualified name, so one pair covers the toolkits still to come.
-    "DE*_Provider::Read",
-    "DE*_Provider::Write",
-    # handle<XSControl_WorkSession>& WS of the controllers: the session to configure, dereferenced right away
-    # (WS->NamedItem("xst-model-roots"), STEPControl_Controller.cxx) and never replaced. Three overrides in scope
-    # (XSControl_Controller, STEPControl_Controller, IGESControl_Controller), all with the same contract.
-    "*::Customise",
-]
+# R-INOUT: out-parameters (R-OUT, R-OUT-HANDLE, R-FIXED-ARRAY: non-const references to primitives, enums, handle<T>, non-const
+# C arrays) that OCCT also reads: the value is read AND written (coordinates transformed in place, a curve replaced by its
+# extended version, a check object the call adds messages to). The default rule treats them as pure outputs (dropped from the
+# Python signature, returned in a tuple); listed ones stay inputs and are still returned. Not derivable from syntax: each
+# entry was checked against the .cxx body (the parameter is read before it is assigned, or a handle's object is used).
+# Key: a glob pattern on the qualified name ("gp_Trsf::Transforms", "*::InitFromJson"), optionally followed by every
+# parameter name of one overload in parentheses to select that overload. Value: the in/out parameters, by name.
+# - Overloads: an entry without the parameter list applies to every overload that has its parameters; one that has none of
+#   them is not the entry's (gp_Trsf::Transforms(gp_XYZ&)).
+# - Virtual families: the entry names the root of the family (the base that declares the virtual first); every override takes
+#   the same parameters in/out, matched by position, so the virtual has one Python signature in every class. The set is the
+#   union over the family.
+# - The other out-parameters of an in/out method: one that some path does not write is in/out too (its incoming value can
+#   come back unchanged); one that every path writes before reading stays a pure output.
+# - Constructors take every out-parameter as an input already (nb::init cannot return a value): never listed.
+[inout]
+"gp_Trsf::Transforms" = ["theX", "theY", "theZ"]
+"gp_Trsf2d::Transforms" = ["theX", "theY"]
+"gp_GTrsf::Transforms" = ["theX", "theY", "theZ"]
+"gp_GTrsf2d::Transforms" = ["theX", "theY"]
+"Geom_Transformation::Transforms" = ["theX", "theY", "theZ"]     # forwards its double& to gp_Trsf::Transforms (Geom_Transformation.hxx:193-195)
+"Geom2d_Transformation::Transforms" = ["X", "Y"]                 # forwards to gp_Trsf2d::Transforms (Geom2d_Transformation.cxx:155-158)
+"Bnd_Sphere::IsOut" = ["theMaxDist"]                     # compared, then lowered (Bnd_Sphere.cxx:113, 119)
+"ElCLib::AdjustPeriodic" = ["U1", "U2"]                  # moved into the period from their incoming values (ElCLib.cxx:139)
+"BVH_BuildQueue::Fetch" = ["wasBusy"]                    # the caller's state from the last call (BVH_BuildQueue.hxx:76, 86)
+"Hermit::Solutionbis" = ["Knotmin", "Knotmax"]           # some branches set only one (Hermit.cxx:1190-1204)
+"*::InitFromJson" = ["theStreamPos"]     # the position to start reading at (1), advanced by the call (every class with DumpJson)
+"Font_FontMgr::FindFont" = ["theFontAspect"]   # the aspect to look for, replaced when an alias maps to another style (Font_FontMgr.cxx:1060, doc [in][out])
+# handle<T>& parameters that are read and replaced (GeomLib.cxx, GeomConvert.cxx, Geom2dConvert.cxx, 2026-09-21)
+"GeomLib::AdjustExtremity" = ["Curve"]                   # converted to a BSpline, adjusted, assigned back
+"GeomLib::ExtendCurveToPoint" = ["Curve"]                # extended in place
+"GeomLib::ExtendSurfByLength" = ["Surf"]                 # extended in place
+"GeomLib::CancelDenominatorDerivative" = ["BSurf"]       # modified in place (ExchangeUV)
+"GeomConvert::C0BSplineToC1BSplineCurve" = ["BS"]        # split and re-concatenated, assigned back
+"Geom2dConvert::C0BSplineToC1BSplineCurve" = ["BS"]      # same
+"Storage_BaseDriver::ReadCompleteInfo" = ["theData"]     # used when non-null, created otherwise (FSD_File, FSD_BinaryFile, ...)
+"ChFi3d_PerformElSpine" = ["HES", "Spine"]     # the guide to fill and the spine to read (`*HES`, Spine->NbEdges(), ->Index, ->D1;
+                                               # neither assigned, ChFi3d_Builder_0.cxx:4813ff)
+# handle<XSControl_WorkSession>& theWS of the DataExchange providers: documented @param[in], read by the call (personizeWS:
+# theWS->NormAdaptor(), DESTEP_Provider.cxx:692-707) and replaced only when it is null (2026-09-22); every format provider
+# (DESTEP, DEIGES, DESTL, DEOBJ, DEPLY, DEGLTF, DEVRML) overrides DE_Provider's and repeats that body
+"DE_Provider::Read" = ["theWS"]
+"DE_Provider::Write" = ["theWS"]
+"DE_Wrapper::Read" = ["theWS"]
+"DE_Wrapper::Write" = ["theWS"]
+# handle<XSControl_WorkSession>& WS of the controllers: the session to configure, dereferenced right away
+# (WS->NamedItem("xst-model-roots"), STEPControl_Controller.cxx) and never replaced (STEPControl_, IGESControl_Controller)
+"XSControl_Controller::Customise" = ["WS"]
+# Found by a libclang data-flow scan of every out-parameter of the bound toolkits (2026-12-12: the value read, or a handle's
+# object used, before any assignment, along every path, through calls and virtual dispatch), then each one read in the
+# source; the comment gives where the incoming value is read (or the family's overrides counted). Issue #3: GeomProjLib::Curve2d.
+"BOPTools_AlgoTools2D::MakePCurveOnFace(aF, C3D, aT1, aT2, aC, aToler, theContext)" = ["aToler"]   # BOPTools_AlgoTools2D.cxx:532
+"BRepTools_Modification::NewCurve2d(E, F, NewE, NewF, C, Tol)" = ["C", "Tol"]   # BRepTools_TrsfModification.cxx:419, Draft_Modification.cxx:322; overrides: 1
+"FUN_ds_FEIGb1TO0" = ["HDS"]   # TopOpeBRepDS_EXPORT.cxx:3657
+"FUN_nearestISO" = ["xinf", "xsup"]   # TopOpeBRepTool_TOPOLOGY.cxx:596, TopOpeBRepTool_TOPOLOGY.cxx:598
+"FUN_tool_maxtol" = ["tol"]   # TopOpeBRepTool_TOPOLOGY.cxx:1174
+"TopOpeBRepTool_ShapeTool::AdjustOnPeriodic" = ["u", "v"]   # TopOpeBRepTool_ShapeTool.cxx:236, TopOpeBRepTool_ShapeTool.cxx:248
+"TopOpeBRep_FacesFiller::ProcessVPondgE" = ["PVKind", "PVIndex", "EPIfound", "IEPI", "CPIfound", "ICPI"]   # TopOpeBRep_vprdeg.cxx:642, TopOpeBRep_vpr.cxx:405
+"CDF_Application::Read" = ["theDocument"]   # CDF_Application.cxx:437
+"PCDM_ReadWriter::FileFormat" = ["theData"]   # PCDM_ReadWriter.cxx:166
+"RWGltf_GltfMaterialMap::AddImages" = ["theIsStarted"]   # RWGltf_GltfMaterialMap.cxx:74
+"RWGltf_GltfMaterialMap::AddMaterial" = ["theIsStarted"]   # RWGltf_GltfMaterialMap.cxx:274
+"RWGltf_GltfMaterialMap::AddTextures" = ["theIsStarted"]   # RWGltf_GltfMaterialMap.cxx:301
+"RWGltf_GltfMaterialMap::FlushGlbBufferViews" = ["theBuffViewId"]   # RWGltf_GltfMaterialMap.cxx:193
+"IGESData_GeneralModule::OwnCheckCase(CN, ent, shares, ach)" = ["ach"]   # IGESAppli_GeneralModule.cxx:469, IGESBasic_GeneralModule.cxx:405; overrides: 8
+"IGESAppli_ToolDrilledHole::OwnCheck" = ["ach"]   # IGESAppli_ToolDrilledHole.cxx:132
+"IGESAppli_ToolElementResults::OwnCheck" = ["ach"]   # IGESAppli_ToolElementResults.cxx:297
+"IGESAppli_ToolFlow::OwnCheck" = ["ach"]   # IGESAppli_ToolFlow.cxx:428
+"IGESAppli_ToolLevelFunction::OwnCheck" = ["ach"]   # IGESAppli_ToolLevelFunction.cxx:131
+"IGESAppli_ToolLineWidening::OwnCheck" = ["ach"]   # IGESAppli_ToolLineWidening.cxx:139
+"IGESAppli_ToolNodalConstraint::OwnCheck" = ["ach"]   # IGESAppli_ToolNodalConstraint.cxx:146
+"IGESAppli_ToolNodalResults::OwnCheck" = ["ach"]   # IGESAppli_ToolNodalResults.cxx:399
+"IGESAppli_ToolNode::OwnCheck" = ["ach"]   # IGESAppli_ToolNode.cxx:105
+"IGESAppli_ToolPWBDrilledHole::OwnCheck" = ["ach"]   # IGESAppli_ToolPWBDrilledHole.cxx:117
+"IGESAppli_ToolPartNumber::OwnCheck" = ["ach"]   # IGESAppli_ToolPartNumber.cxx:138
+"IGESAppli_ToolPinNumber::OwnCheck" = ["ach"]   # IGESAppli_ToolPinNumber.cxx:106
+"IGESAppli_ToolPipingFlow::OwnCheck" = ["ach"]   # IGESAppli_ToolPipingFlow.cxx:412
+"IGESAppli_ToolReferenceDesignator::OwnCheck" = ["ach"]   # IGESAppli_ToolReferenceDesignator.cxx:120
+"IGESAppli_ToolRegionRestriction::OwnCheck" = ["ach"]   # IGESAppli_ToolRegionRestriction.cxx:123
+"IGESBasic_ToolAssocGroupType::OwnCheck" = ["ach"]   # IGESBasic_ToolAssocGroupType.cxx:113
+"IGESBasic_ToolExternalRefFileName::OwnCheck" = ["ach"]   # IGESBasic_ToolExternalRefFileName.cxx:101
+"IGESBasic_ToolHierarchy::OwnCheck" = ["ach"]   # IGESBasic_ToolHierarchy.cxx:129
+"IGESBasic_ToolName::OwnCheck" = ["ach"]   # IGESBasic_ToolName.cxx:102
+"IGESBasic_ToolOrderedGroup::OwnCheck" = ["ach"]   # IGESBasic_ToolOrderedGroup.cxx:178
+"IGESBasic_ToolOrderedGroupWithoutBackP::OwnCheck" = ["ach"]   # IGESBasic_ToolOrderedGroupWithoutBackP.cxx:184
+"IGESBasic_ToolSingleParent::OwnCheck" = ["ach"]   # IGESBasic_ToolSingleParent.cxx:188
+"IGESData_DirChecker::Check" = ["ach"]   # IGESData_DirChecker.cxx:217
+"IGESData_DirChecker::CheckTypeAndForm" = ["ach"]   # IGESData_DirChecker.cxx:345
+"Interface_GeneralModule::CheckCase(CN, ent, shares, ach)" = ["ach"]   # IGESData_GeneralModule.cxx:95, StepData_GeneralModule.hxx:43; overrides: 2
+"IGESData_GlobalSection::Init" = ["ach"]   # IGESData_GlobalSection.cxx:360
+"Interface_InterfaceModel::VerifyCheck(ach)" = ["ach"]   # IGESData_IGESModel.cxx:395, StepData_StepModel.cxx:120; overrides: 2
+"Interface_FileReaderTool::AnalyseRecord(num, anent, acheck)" = ["acheck"]   # IGESData_IGESReaderTool.cxx:134, StepData_StepReaderTool.cxx:230; overrides: 2
+"IGESData_IGESReaderTool::ReadDir" = ["ach"]   # IGESData_IGESReaderTool.cxx:272
+"IGESData_UndefinedEntity::ReadDir(IR, DP, ach)" = ["ach"]   # IGESData_UndefinedEntity.cxx:242
+"IGESDefs_ToolAttributeDef::OwnCheck" = ["ach"]   # IGESDefs_ToolAttributeDef.cxx:505
+"IGESDefs_ToolAttributeTable::OwnCheck" = ["ach"]   # IGESDefs_ToolAttributeTable.cxx:352
+"IGESDefs_ToolGenericData::OwnCheck" = ["ach"]   # IGESDefs_ToolGenericData.cxx:280
+"IGESDimen_ToolBasicDimension::OwnCheck" = ["ach"]   # IGESDimen_ToolBasicDimension.cxx:126
+"IGESDimen_ToolCenterLine::OwnCheck" = ["ach"]   # IGESDimen_ToolCenterLine.cxx:166
+"IGESDimen_ToolCurveDimension::OwnCheck" = ["ach"]   # IGESDimen_ToolCurveDimension.cxx:157
+"IGESDimen_ToolDimensionDisplayData::OwnCheck" = ["ach"]   # IGESDimen_ToolDimensionDisplayData.cxx:296
+"IGESDimen_ToolDimensionTolerance::OwnCheck" = ["ach"]   # IGESDimen_ToolDimensionTolerance.cxx:166
+"IGESDimen_ToolDimensionUnits::OwnCheck" = ["ach"]   # IGESDimen_ToolDimensionUnits.cxx:159
+"IGESDimen_ToolDimensionedGeometry::OwnCheck" = ["ach"]   # IGESDimen_ToolDimensionedGeometry.cxx:155
+"IGESDimen_ToolGeneralNote::OwnCheck" = ["ach"]   # IGESDimen_ToolGeneralNote.cxx:361
+"IGESDimen_ToolGeneralSymbol::OwnCheck" = ["ach"]   # IGESDimen_ToolGeneralSymbol.cxx:199
+"IGESDimen_ToolNewDimensionedGeometry::OwnCheck" = ["ach"]   # IGESDimen_ToolNewDimensionedGeometry.cxx:240
+"IGESDimen_ToolNewGeneralNote::OwnCheck" = ["ach"]   # IGESDimen_ToolNewGeneralNote.cxx:519
+"IGESDimen_ToolOrdinateDimension::OwnCheck" = ["ach"]   # IGESDimen_ToolOrdinateDimension.cxx:144
+"IGESDimen_ToolRadiusDimension::OwnCheck" = ["ach"]   # IGESDimen_ToolRadiusDimension.cxx:137
+"IGESDimen_ToolSection::OwnCheck" = ["ach"]   # IGESDimen_ToolSection.cxx:164
+"IGESDimen_ToolWitnessLine::OwnCheck" = ["ach"]   # IGESDimen_ToolWitnessLine.cxx:163
+"IGESDraw_ToolConnectPoint::OwnCheck" = ["ach"]   # IGESDraw_ToolConnectPoint.cxx:228
+"IGESDraw_ToolDrawing::OwnCheck" = ["ach"]   # IGESDraw_ToolDrawing.cxx:296
+"IGESDraw_ToolDrawingWithRotation::OwnCheck" = ["ach"]   # IGESDraw_ToolDrawingWithRotation.cxx:325
+"IGESDraw_ToolNetworkSubfigure::OwnCheck" = ["ach"]   # IGESDraw_ToolNetworkSubfigure.cxx:269
+"IGESDraw_ToolNetworkSubfigureDef::OwnCheck" = ["ach"]   # IGESDraw_ToolNetworkSubfigureDef.cxx:290
+"IGESDraw_ToolPerspectiveView::OwnCheck" = ["ach"]   # IGESDraw_ToolPerspectiveView.cxx:183
+"IGESDraw_ToolPlanar::OwnCheck" = ["ach"]   # IGESDraw_ToolPlanar.cxx:183
+"IGESDraw_ToolView::OwnCheck" = ["ach"]   # IGESDraw_ToolView.cxx:155
+"IGESDraw_ToolViewsVisible::OwnCheck" = ["ach"]   # IGESDraw_ToolViewsVisible.cxx:259
+"IGESDraw_ToolViewsVisibleWithAttr::OwnCheck" = ["ach"]   # IGESDraw_ToolViewsVisibleWithAttr.cxx:392
+"IGESGeom_ToolBSplineCurve::OwnCheck" = ["ach"]   # IGESGeom_ToolBSplineCurve.cxx:402
+"IGESGeom_ToolBSplineSurface::OwnCheck" = ["ach"]   # IGESGeom_ToolBSplineSurface.cxx:488
+"IGESGeom_ToolBoundary::OwnCheck" = ["ach"]   # IGESGeom_ToolBoundary.cxx:402
+"IGESGeom_ToolBoundedSurface::OwnCheck" = ["ach"]   # IGESGeom_ToolBoundedSurface.cxx:232
+"IGESGeom_ToolConicArc::OwnCheck" = ["ach"]   # IGESGeom_ToolConicArc.cxx:191
+"IGESGeom_ToolCopiousData::OwnCheck" = ["ach"]   # IGESGeom_ToolCopiousData.cxx:258
+"IGESGeom_ToolCurveOnSurface::OwnCheck" = ["ach"]   # IGESGeom_ToolCurveOnSurface.cxx:239
+"IGESGeom_ToolDirection::OwnCheck" = ["ach"]   # IGESGeom_ToolDirection.cxx:113
+"IGESGeom_ToolFlash::OwnCheck" = ["ach"]   # IGESGeom_ToolFlash.cxx:180
+"IGESGeom_ToolOffsetCurve::OwnCheck" = ["ach"]   # IGESGeom_ToolOffsetCurve.cxx:342
+"IGESGeom_ToolPlane::OwnCheck" = ["ach"]   # IGESGeom_ToolPlane.cxx:211
+"IGESGeom_ToolSplineCurve::OwnCheck" = ["ach"]   # IGESGeom_ToolSplineCurve.cxx:372
+"IGESGeom_ToolSplineSurface::OwnCheck" = ["ach"]   # IGESGeom_ToolSplineSurface.cxx:383
+"IGESGeom_ToolTransformationMatrix::OwnCheck" = ["ach"]   # IGESGeom_ToolTransformationMatrix.cxx:171
+"IGESGeom_ToolTrimmedSurface::OwnCheck" = ["ach"]   # IGESGeom_ToolTrimmedSurface.cxx:293
+"IGESGraph_ToolDrawingSize::OwnCheck" = ["ach"]   # IGESGraph_ToolDrawingSize.cxx:111
+"IGESGraph_ToolDrawingUnits::OwnCheck" = ["ach"]   # IGESGraph_ToolDrawingUnits.cxx:204
+"IGESGraph_ToolHighLight::OwnCheck" = ["ach"]   # IGESGraph_ToolHighLight.cxx:110
+"IGESGraph_ToolIntercharacterSpacing::OwnCheck" = ["ach"]   # IGESGraph_ToolIntercharacterSpacing.cxx:112
+"IGESGraph_ToolLineFontDefPattern::OwnCheck" = ["ach"]   # IGESGraph_ToolLineFontDefPattern.cxx:145
+"IGESGraph_ToolLineFontDefTemplate::OwnCheck" = ["ach"]   # IGESGraph_ToolLineFontDefTemplate.cxx:119
+"IGESGraph_ToolLineFontPredefined::OwnCheck" = ["ach"]   # IGESGraph_ToolLineFontPredefined.cxx:112
+"IGESGraph_ToolNominalSize::OwnCheck" = ["ach"]   # IGESGraph_ToolNominalSize.cxx:155
+"IGESGraph_ToolPick::OwnCheck" = ["ach"]   # IGESGraph_ToolPick.cxx:109
+"IGESGraph_ToolUniformRectGrid::OwnCheck" = ["ach"]   # IGESGraph_ToolUniformRectGrid.cxx:163
+"IGESSolid_ToolBlock::OwnCheck" = ["ach"]   # IGESSolid_ToolBlock.cxx:242
+"IGESSolid_ToolBooleanTree::OwnCheck" = ["ach"]   # IGESSolid_ToolBooleanTree.cxx:192
+"IGESSolid_ToolConeFrustum::OwnCheck" = ["ach"]   # IGESSolid_ToolConeFrustum.cxx:205
+"IGESSolid_ToolConicalSurface::OwnCheck" = ["ach"]   # IGESSolid_ToolConicalSurface.cxx:140
+"IGESSolid_ToolCylinder::OwnCheck" = ["ach"]   # IGESSolid_ToolCylinder.cxx:191
+"IGESSolid_ToolCylindricalSurface::OwnCheck" = ["ach"]   # IGESSolid_ToolCylindricalSurface.cxx:140
+"IGESSolid_ToolEdgeList::OwnCheck" = ["ach"]   # IGESSolid_ToolEdgeList.cxx:340
+"IGESSolid_ToolEllipsoid::OwnCheck" = ["ach"]   # IGESSolid_ToolEllipsoid.cxx:241
+"IGESSolid_ToolFace::OwnCheck" = ["ach"]   # IGESSolid_ToolFace.cxx:231
+"IGESSolid_ToolLoop::OwnCheck" = ["ach"]   # IGESSolid_ToolLoop.cxx:375
+"IGESSolid_ToolPlaneSurface::OwnCheck" = ["ach"]   # IGESSolid_ToolPlaneSurface.cxx:234
+"IGESSolid_ToolRightAngularWedge::OwnCheck" = ["ach"]   # IGESSolid_ToolRightAngularWedge.cxx:252
+"IGESSolid_ToolShell::OwnCheck" = ["ach"]   # IGESSolid_ToolShell.cxx:203
+"IGESSolid_ToolSolidOfLinearExtrusion::OwnCheck" = ["ach"]   # IGESSolid_ToolSolidOfLinearExtrusion.cxx:156
+"IGESSolid_ToolSolidOfRevolution::OwnCheck" = ["ach"]   # IGESSolid_ToolSolidOfRevolution.cxx:205
+"IGESSolid_ToolSphere::OwnCheck" = ["ach"]   # IGESSolid_ToolSphere.cxx:132
+"IGESSolid_ToolSphericalSurface::OwnCheck" = ["ach"]   # IGESSolid_ToolSphericalSurface.cxx:136
+"IGESSolid_ToolToroidalSurface::OwnCheck" = ["ach"]   # IGESSolid_ToolToroidalSurface.cxx:134
+"IGESSolid_ToolTorus::OwnCheck" = ["ach"]   # IGESSolid_ToolTorus.cxx:192
+"IGESSolid_ToolVertexList::OwnCheck" = ["ach"]   # IGESSolid_ToolVertexList.cxx:170
+"IGESToBRep::IGESCurveToSequenceOfIGESCurve" = ["sequence"]   # IGESToBRep.cxx:367
+"IGESToBRep_IGESBoundary::Transfer(okCurve, okCurve3d, okCurve2d, curve3d, toreverse3d, curves2d, number)" = ["okCurve", "okCurve3d", "okCurve2d"]   # IGESToBRep_IGESBoundary.cxx:79, IGESToBRep_IGESBoundary.cxx:80
+"IGESToBRep_IGESBoundary::Transfer(okCurve, okCurve3d, okCurve2d, curve3d, curves2d, toreverse2d, number, lsewd)" = ["okCurve", "okCurve3d", "okCurve2d"]   # IGESToBRep_IGESBoundary.cxx:105, IGESToBRep_IGESBoundary.cxx:106
+"RWHeaderSection_RWFileDescription::ReadStep" = ["ach"]   # RWHeaderSection_RWFileDescription.cxx:33
+"RWHeaderSection_RWFileName::ReadStep" = ["ach"]   # RWHeaderSection_RWFileName.cxx:32
+"RWHeaderSection_RWFileSchema::ReadStep" = ["ach"]   # RWHeaderSection_RWFileSchema.cxx:32
+"StepData_ReadWriteModule::ReadStep(CN, data, num, ach, ent)" = ["ach"]   # RWHeaderSection_ReadWriteModule.cxx:131, StepData_ReadWriteModule.hxx:107; overrides: 1
+"STEPConstruct_Styles::CreateMDGPR" = ["MDGPR", "theStepModel"]   # STEPConstruct_Styles.cxx:346, STEPConstruct_Styles.cxx:367
+"STEPConstruct_Styles::LoadInvisStyles" = ["InvSyles"]   # STEPConstruct_Styles.cxx:585
+"StepAP209_Construct::CreateAdding203Entities" = ["aModel"]   # StepAP209_Construct.cxx:1592
+"StepData_FreeFormEntity::Reorder" = ["ent"]   # StepData_FreeFormEntity.cxx:99
+"Interface_ReaderModule::Read(casenum, data, num, ach, ent)" = ["ach"]   # StepData_ReadWriteModule.cxx:85, Interface_ReaderModule.hxx:50; overrides: 1
+"StepData_StepReaderData::CheckDerived" = ["ach"]   # StepData_StepReaderData.cxx:2078
+"StepData_StepReaderData::CheckNbParams" = ["ach"]   # StepData_StepReaderData.cxx:691
+"StepData_StepReaderData::FailEnumValue" = ["ach"]   # StepData_StepReaderData.cxx:1932
+"StepData_StepReaderData::NamedForComplex(name, num0, num, ach)" = ["num", "ach"]   # StepData_StepReaderData.cxx:592, StepData_StepReaderData.cxx:615
+"StepData_StepReaderData::NamedForComplex(theName, theShortName, num0, num, ach)" = ["num", "ach"]   # StepData_StepReaderData.cxx:634, StepData_StepReaderData.cxx:656
+"StepData_StepReaderData::ReadAny" = ["ach", "val"]   # StepData_StepReaderData.cxx:1351, StepData_StepReaderData.cxx:1209
+"StepData_StepReaderData::ReadBoolean" = ["ach"]   # StepData_StepReaderData.cxx:1779
+"StepData_StepReaderData::ReadEntity(num, nump, mess, ach, sel)" = ["ach"]   # StepData_StepReaderData.cxx:1685
+"StepData_StepReaderData::ReadEntity(num, nump, mess, ach, atype, ent)" = ["ach", "ent"]   # StepData_StepReaderData.cxx:1609, StepData_StepReaderData.cxx:1580
+"StepData_StepReaderData::ReadEnum" = ["ach", "val"]   # StepData_StepReaderData.cxx:1986, StepData_StepReaderData.cxx:1952
+"StepData_StepReaderData::ReadInteger" = ["ach", "val"]   # StepData_StepReaderData.cxx:1729, StepData_StepReaderData.cxx:1706
+"StepData_StepReaderData::ReadList" = ["ach"]   # StepData_StepReaderData.cxx:1177
+"StepData_StepReaderData::ReadLogical" = ["ach", "flag"]   # StepData_StepReaderData.cxx:1832, StepData_StepReaderData.cxx:1801
+"StepData_StepReaderData::ReadMember" = ["ach", "val"]   # StepData_StepReaderData.cxx:1071, StepData_StepReaderData.cxx:1055
+"StepData_StepReaderData::ReadReal" = ["ach", "val"]   # StepData_StepReaderData.cxx:1549, StepData_StepReaderData.cxx:1531
+"StepData_StepReaderData::ReadString" = ["ach", "val"]   # StepData_StepReaderData.cxx:1877, StepData_StepReaderData.cxx:1858
+"StepData_StepReaderData::ReadSubList" = ["ach"]   # StepData_StepReaderData.cxx:715
+"StepData_StepReaderData::ReadTypedParam" = ["ach", "numr", "numrp"]   # StepData_StepReaderData.cxx:2016, StepData_StepReaderData.cxx:2009
+"StepData_StepReaderData::ReadXY" = ["ach", "X", "Y"]   # StepData_StepReaderData.cxx:1445, StepData_StepReaderData.cxx:1412
+"StepData_StepReaderData::ReadXYZ" = ["ach", "X", "Y", "Z"]   # StepData_StepReaderData.cxx:1512, StepData_StepReaderData.cxx:1469
+"StepData_UndefinedEntity::ReadRecord" = ["ach"]   # StepData_UndefinedEntity.cxx:97
+"IFSelect_WorkLibrary::ReadFile(name, model, protocol)" = ["model"]   # StepSelect_WorkLibrary.cxx:63, IFSelect_WorkLibrary.hxx:56; overrides: 1
+"IFSelect_WorkLibrary::ReadStream(theName, theIStream, model, protocol)" = ["model"]   # StepSelect_WorkLibrary.cxx:78, IFSelect_WorkLibrary.cxx:118; overrides: 1
+"StepToTopoDS_GeometricTool::UpdateParam3d" = ["w1", "w2"]   # StepToTopoDS_GeometricTool.cxx:240, StepToTopoDS_GeometricTool.cxx:254
+"TopoDSToStep_WireframeBuilder::GetTrimmedCurveFromEdge" = ["L"]   # TopoDSToStep_WireframeBuilder.cxx:223
+"TopoDSToStep_WireframeBuilder::GetTrimmedCurveFromFace" = ["L"]   # TopoDSToStep_WireframeBuilder.cxx:341
+"TopoDSToStep_WireframeBuilder::GetTrimmedCurveFromShape" = ["L"]   # TopoDSToStep_WireframeBuilder.cxx:366
+"VrmlAPI_Writer::SetAmbientColorToMaterial" = ["aMaterial"]   # VrmlAPI_Writer.cxx:201
+"VrmlAPI_Writer::SetDiffuseColorToMaterial" = ["aMaterial"]   # VrmlAPI_Writer.cxx:210
+"VrmlAPI_Writer::SetEmissiveColorToMaterial" = ["aMaterial"]   # VrmlAPI_Writer.cxx:228
+"VrmlAPI_Writer::SetShininessToMaterial" = ["aMaterial"]   # VrmlAPI_Writer.cxx:192
+"VrmlAPI_Writer::SetSpecularColorToMaterial" = ["aMaterial"]   # VrmlAPI_Writer.cxx:219
+"VrmlAPI_Writer::SetTransparencyToMaterial" = ["aMaterial"]   # VrmlAPI_Writer.cxx:183
+"BRepFeat_MakeRevolutionForm::Init" = ["Sliding"]   # BRepFeat_MakeRevolutionForm.cxx:120
+"ChFi3d::NextSide(Or, OrSave, OrFace)" = ["Or"]   # ChFi3d.cxx:610
+"ChFi3d::NextSide(Or1, Or2, OrSave1, OrSave2, ChoixSauv)" = ["Or1", "Or2"]   # ChFi3d.cxx:543, ChFi3d.cxx:551
+"ChFi3d_Builder::SplitKPart" = ["Intf", "Intl"]   # ChFi3d_Builder_SpKP.cxx:916, ChFi3d_Builder_SpKP.cxx:929
+"ChFi3d_Builder::PerformSurf(Data, Guide, Spine, Choix, S1, I1, S2, I2, MaxStep, Fleche, TolGuide, First, Last, Inside, Appro, Forward, RecOnS1, RecOnS2, Soldep, Intf, Intl)" = ["First", "Last", "Intf", "Intl"]   # ChFi3d_ChBuilder.cxx:1652, ChFi3d_ChBuilder.cxx:1657; overrides: 1
+"ChFi3d_CheckSameParameter" = ["Pcurv"]   # ChFi3d_Builder_0.cxx:1583
+"ChFi3d_ComputeArete" = ["C3d", "Pcurv", "Pardeb", "Parfin"]   # ChFi3d_Builder_0.cxx:2037, ChFi3d_Builder_0.cxx:2146
+"ChFi3d_ComputesIntPC(Fi1, Fi2, HS1, HS2, UInt1, UInt2)" = ["UInt1", "UInt2"]   # ChFi3d_Builder_0.cxx:4399
+"ChFi3d_ComputesIntPC(Fi1, Fi2, HS1, HS2, UInt1, UInt2, P)" = ["UInt1", "UInt2"]   # ChFi3d_Builder_0.cxx:4417, ChFi3d_Builder_0.cxx:4419
+"ChFi3d_IntCS" = ["wc"]   # ChFi3d_Builder_0.cxx:4316
+"ChFi3d_ReparamPcurv" = ["Pcurv"]   # ChFi3d_Builder_0.cxx:1476
+"ChFi3d_SameParameter(C3d, Pcurv, S, tol3d, tolreached)" = ["Pcurv"]   # ChFi3d_Builder_0.cxx:1610
+"ChFi3d_SameParameter(C3d, Pcurv, S, Pardeb, Parfin, tol3d, tolreached)" = ["Pcurv"]   # ChFi3d_Builder_0.cxx:1641
+"ChFiKPart_ComputeData::Compute" = ["Data"]   # ChFiKPart_ComputeData.cxx:96
+"Geom2d_BSplineCurve::PeriodicNormalization" = ["U"]   # Geom2d_BSplineCurve.cxx:1335
+"Geom_BSplineCurve::PeriodicNormalization" = ["U"]   # Geom_BSplineCurve.cxx:1234
+"Geom_BSplineSurface::PeriodicNormalization" = ["U", "V"]   # Geom_BSplineSurface.cxx:1252, Geom_BSplineSurface.cxx:1276
+"Geom_Surface::TransformParameters(U, V, T)" = ["U", "V"]   # Geom_ConicalSurface.cxx:361, Geom_ConicalSurface.cxx:363; overrides: 7
+"ApproxInt_SvSurfaces::Compute(u1, v1, u2, v2, Pt, Tg, Tguv1, Tguv2)" = ["u1", "v1", "u2", "v2"]   # ApproxInt_ImpPrmSvSurfaces.gxx:455, ApproxInt_ImpPrmSvSurfaces.gxx:457; overrides: 4
+"Geom2dInt_ExactIntersectionPointOfTheIntPCurvePCurveOfGInter::Perform" = ["NumSegOn1", "NumSegOn2", "ParamOnSeg1", "ParamOnSeg2"]   # IntCurve_ExactIntersectionPoint.gxx:60, IntCurve_ExactIntersectionPoint.gxx:65
+"Geom2dInt_TheIntersectorOfTheIntConicCurveOfGInter::And_Domaine_Objet1_Intersections" = ["NbResultats"]   # IntImpParGen_Intersector.gxx:55
+"GeomFill::GetShape" = ["TypeConv"]   # GeomFill.cxx:192
+"GeomInt_IntSS::BuildPCurves(f, l, Tol, S, C, C2d)" = ["Tol", "C2d"]   # GeomInt_IntSS_1.cxx:1324, GeomInt_IntSS_1.cxx:1315
+"GeomInt_IntSS::BuildPCurves(theFirst, theLast, theUmin, theUmax, theVmin, theVmax, theTol, theSurface, theCurve, theCurve2d)" = ["theTol", "theCurve2d"]   # GeomInt_IntSS_1.cxx:1199, GeomInt_IntSS_1.cxx:1183
+"IntCurve_IntImpConicParConic::And_Domaine_Objet1_Intersections" = ["NbResultats"]   # IntImpParGen_Intersector.gxx:55
+"IntImpParGen::NormalizeOnDomain" = ["Par1"]   # IntImpParGen.cxx:30
+"IntPatch_PrmPrmIntersection::PointDepart" = ["LineOn2S"]   # IntPatch_PrmPrmIntersection.cxx:3855
+"IntPatch_PrmPrmIntersection_T3Bits::And" = ["indiceprecedent"]   # IntPatch_PrmPrmIntersection_T3Bits.cxx:44
+"IntWalk_PWalking::RepartirOuDiviser" = ["DejaReparti", "ChoixIso", "Arrive"]   # IntWalk_PWalking.cxx:3310, IntWalk_PWalking.cxx:3327
+"Law_BSpline::PeriodicNormalization" = ["U"]   # Law_BSpline.cxx:1147
+"NormalizeOnDomain" = ["arg0"]   # IntImpParGen_Tool.cxx:25
+"Coord_Ancien_Repere" = ["Ancien_X", "Ancien_Y"]   # IntAna2d_Outils.cxx:315
+"Geom2dConvert::ConcatC1(ArrayOfCurves, ArrayOfToler, ArrayOfIndices, ArrayOfConcatenated, ClosedFlag, ClosedTolerance)" = ["ClosedFlag"]   # Geom2dConvert.cxx:1161
+"Geom2dConvert::ConcatC1(ArrayOfCurves, ArrayOfToler, ArrayOfIndices, ArrayOfConcatenated, ClosedFlag, ClosedTolerance, AngularTolerance)" = ["ClosedFlag"]   # Geom2dConvert.cxx:1247
+"Geom2dConvert::ConcatG1" = ["ClosedFlag"]   # Geom2dConvert.cxx:962
+"GeomConvert::ConcatC1(ArrayOfCurves, ArrayOfToler, ArrayOfIndices, ArrayOfConcatenated, ClosedFlag, ClosedTolerance)" = ["ClosedFlag"]   # GeomConvert.cxx:1014
+"GeomConvert::ConcatC1(ArrayOfCurves, ArrayOfToler, ArrayOfIndices, ArrayOfConcatenated, ClosedFlag, ClosedTolerance, AngularTolerance)" = ["ClosedFlag"]   # GeomConvert.cxx:1097
+"GeomConvert::ConcatG1" = ["ClosedFlag"]   # GeomConvert.cxx:831
+"GeomLib::SameRange" = ["NewCurve2dPtr"]   # GeomLib.cxx:862
+"GeomProjLib::Curve2d(C, First, Last, S, Tolerance)" = ["Tolerance"]   # GeomProjLib.cxx:146
+"GeomProjLib::Curve2d(C, S, UDeb, UFin, VDeb, VFin, Tolerance)" = ["Tolerance"]   # GeomProjLib.cxx:180
+"GeomProjLib::Curve2d(C, First, Last, S, UFirst, ULast, VFirst, VLast, Tolerance)" = ["Tolerance"]   # GeomProjLib.cxx:65
+"IntAna2d_Conic::NewCoefficients" = ["A", "B", "C", "D", "E", "F"]   # IntAna2d_Conic.cxx:78, IntAna2d_Conic.cxx:81
+"IntAna_Quadric::NewCoefficients" = ["xCXX", "xCYY", "xCZZ", "xCXY", "xCXZ", "xCYZ", "xCX", "xCY", "xCZ", "xCCte"]   # IntAna_Quadric.cxx:203, IntAna_Quadric.cxx:205
+"LProp_SurfaceUtils::IsNormalDefined" = ["theNormStatus"]   # GeomLProp_SurfaceUtils.hxx:616
+"Traitement_Points_Confondus" = ["nb_pts"]   # IntAna2d_Outils.cxx:269
+"HLRAlgo::EnlargeMinMax" = ["Min", "Max"]   # HLRAlgo.cxx:80, HLRAlgo.cxx:81
+"HLRAlgo::UpdateMinMax" = ["Min", "Max"]   # HLRAlgo.cxx:62, HLRAlgo.cxx:66
+"HLRBRep_Curve::Update" = ["TotMin", "TotMax"]   # HLRBRep_Curve.cxx:223
+"HLRBRep_Curve::UpdateMinMax" = ["TotMin", "TotMax"]   # HLRBRep_Curve.cxx:234
+"HLRBRep_ExactIntersectionPointOfTheIntPCurvePCurveOfCInter::Perform" = ["NumSegOn1", "NumSegOn2", "ParamOnSeg1", "ParamOnSeg2"]   # IntCurve_ExactIntersectionPoint.gxx:60, IntCurve_ExactIntersectionPoint.gxx:65
+"TDF_CopyLabel::ExternalReferences" = ["aDataSet"]   # TDF_CopyLabel.cxx:74
+"TDocStd_Application::Open(theIStream, theDoc, theRange)" = ["theDoc"]   # TDocStd_Application.hxx:264
+"TDocStd_Application::Open(theIStream, theDoc, theFilter, theRange)" = ["theDoc"]   # TDocStd_Application.cxx:308
+"BSplCLib::LocateParameter" = ["Index"]   # BSplCLib.cxx:348
+"BSplCLib_CacheParams::LocateParameter" = ["theParameter"]   # BSplCLib_CacheParams.hxx:110
+"MathUtils::Domain2D::Clamp" = ["theU", "theV"]   # MathUtils_Domain.hxx:199, MathUtils_Domain.hxx:200
+"BRepMesh_ShapeTool::AddInFace" = ["theTriangulation"]   # BRepMesh_ShapeTool.cxx:199
+"MeshVS_MeshPrsBuilder::HowManyPrimitives" = ["Vertices", "Bounds"]   # MeshVS_MeshPrsBuilder.cxx:1089, MeshVS_MeshPrsBuilder.cxx:1086
+"OpenGl_FrameStats::IsFrameUpdated(thePrev)" = ["thePrev"]   # OpenGl_FrameStats.cxx:46
+"Graphic3d_GraphicDriver::RemoveStructure(theCStructure)" = ["theCStructure"]   # OpenGl_GraphicDriver.cxx:774, Graphic3d_GraphicDriver.hxx:59; overrides: 1
+"OpenGl_ShaderManager::Unregister" = ["theProgram"]   # OpenGl_ShaderManager.cxx:232
+"Graphic3d_CView::FBORelease(theFbo)" = ["theFbo"]   # OpenGl_View.cxx:940, Graphic3d_CView.hxx:368; overrides: 1
+"OpenGl_Workspace::FBORelease" = ["theFbo"]   # OpenGl_Workspace.cxx:379
+"Graphic3d_Camera::Interpolate" = ["theCamera"]   # Graphic3d_Camera.cxx:1661
+"Graphic3d_Structure::computeHLR(theProjector, theStructure)" = ["theStructure"]   # Graphic3d_Structure.hxx:198
+"Graphic3d_TransformPers::ComputeApply(theCamera, theViewportWidth, theViewportHeight, theAnchor)" = ["theCamera"]   # Graphic3d_TransformPers.hxx:374
+"ShapeAnalysis_Curve::ValidateRange" = ["First", "Last"]   # ShapeAnalysis_Curve.cxx:600, ShapeAnalysis_Curve.cxx:608
+"ShapeAnalysis_Edge::CheckOverlapping" = ["theTolOverlap"]   # ShapeAnalysis_Edge.cxx:911
+"ShapeAnalysis_FreeBoundsProperties::CheckNotches" = ["fbData"]   # ShapeAnalysis_FreeBoundsProperties.cxx:258
+"ShapeAnalysis_FreeBoundsProperties::FillProperties" = ["fbData"]   # ShapeAnalysis_FreeBoundsProperties.cxx:396
+"ShapeAnalysis_Surface::UVFromIso" = ["U", "V"]   # ShapeAnalysis_Surface.cxx:1533, ShapeAnalysis_Surface.cxx:1534
+"ShapeBuild_Edge::TransformPCurve" = ["aFirst", "aLast"]   # ShapeBuild_Edge.cxx:606, ShapeBuild_Edge.cxx:607
+"ShapeConstruct_Curve::FixKnots" = ["knots"]   # ShapeConstruct_Curve.cxx:379
+"ShapeCustom_BSplineRestriction::ConvertCurve" = ["C", "TolCur"]   # ShapeCustom_BSplineRestriction.cxx:1121, ShapeCustom_BSplineRestriction.cxx:1333
+"ShapeCustom_BSplineRestriction::ConvertCurve2d" = ["C", "TolCur"]   # ShapeCustom_BSplineRestriction.cxx:1749
+"ShapeCustom_Curve2d::SimplifyBSpline2d" = ["theBSpline2d"]   # ShapeCustom_Curve2d.cxx:160
+"ShapeExtend_Explorer::DispatchList" = ["vertices", "edges", "wires", "faces", "shells", "solids", "compsols", "compounds"]   # ShapeExtend_Explorer.cxx:334, ShapeExtend_Explorer.cxx:338
+"ShapeFix_IntersectionTool::FixSelfIntersectWire" = ["sewd", "NbSplit", "NbCut", "NbRemoved"]   # ShapeFix_IntersectionTool.cxx:1058, ShapeFix_IntersectionTool.cxx:1819
+"ShapeUpgrade_FixSmallCurves::Approx(Curve3d, Curve2d, Curve2dR, First, Last)" = ["Curve3d", "Curve2d", "Curve2dR", "First", "Last"]   # ShapeUpgrade_FixSmallBezierCurves.cxx:60, ShapeUpgrade_FixSmallBezierCurves.cxx:64; overrides: 1
+"BRepClass3d_SolidExplorer::FindAPointInTheFace(F, P, Param)" = ["Param"]   # BRepClass3d_SolidExplorer.cxx:56
+"BRepClass3d_SolidExplorer::FindAPointInTheFace(F, P, u, v, Param)" = ["u", "v", "Param"]   # BRepClass3d_SolidExplorer.cxx:69
+"BRepClass3d_SolidExplorer::FindAPointInTheFace(F, P, u, v, Param, theVecD1U, theVecD1V)" = ["u", "v", "Param"]   # BRepClass3d_SolidExplorer.cxx:97
+"BRepClass3d_SolidExplorer::PointInTheFace(F, P, u, v, Param, Index)" = ["u", "v", "Param", "Index"]   # BRepClass3d_SolidExplorer.cxx:821, BRepClass3d_SolidExplorer.cxx:277
+"BRepClass3d_SolidExplorer::PointInTheFace(F, P, u, v, Param, Index, surf, u1, v1, u2, v2)" = ["u", "v", "Param", "Index"]   # BRepClass3d_SolidExplorer.cxx:205, BRepClass3d_SolidExplorer.cxx:277
+"BRepClass3d_SolidExplorer::PointInTheFace(F, P, u, v, Param, Index, surf, u1, v1, u2, v2, theVecD1U, theVecD1V)" = ["u", "v", "Param", "Index"]   # BRepClass3d_SolidExplorer.cxx:273, BRepClass3d_SolidExplorer.cxx:277
+"BRepLib_ValidateEdge::UpdateTolerance" = ["theToleranceToUpdate"]   # BRepLib_ValidateEdge.cxx:60
+"AIS_InteractiveContext::EntityOwners" = ["theOwners"]   # AIS_InteractiveContext.cxx:3521
+"Prs3d_ToolQuadric::FillArray(theArray, theTrsf)" = ["theArray"]   # Prs3d_ToolQuadric.cxx:27
+"PrsDim::ComputeGeomCurve" = ["aCurve"]   # PrsDim.cxx:677
+"PrsDim::InitLengthBetweenCurvilinearFaces" = ["theFirstSurf", "theSecondSurf"]   # PrsDim.cxx:1126, PrsDim.cxx:1149
+"PrsDim_EqualDistanceRelation::ComputeOneEdgeOneVertexLength" = ["SymbolPrs"]   # PrsDim_EqualDistanceRelation.cxx:883
+"PrsDim_EqualDistanceRelation::ComputeTwoEdgesLength" = ["SymbolPrs"]   # PrsDim_EqualDistanceRelation.cxx:547
+"PrsDim_EqualDistanceRelation::ComputeTwoVerticesLength" = ["SymbolPrs"]   # PrsDim_EqualDistanceRelation.cxx:749
+"TPrsStd_Driver::Update(L, ais)" = ["ais"]   # TPrsStd_AxisDriver.cxx:61, TPrsStd_ConstraintDriver.cxx:42; overrides: 6
+"TPrsStd_ConstraintTools::ComputeAngle" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:1065
+"TPrsStd_ConstraintTools::ComputeAngleForOneFace" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:975
+"TPrsStd_ConstraintTools::ComputeCoincident" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:2664
+"TPrsStd_ConstraintTools::ComputeConcentric" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:1361
+"TPrsStd_ConstraintTools::ComputeDiameter" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:2091
+"TPrsStd_ConstraintTools::ComputeDistance" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:265
+"TPrsStd_ConstraintTools::ComputeEqualDistance" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:1789
+"TPrsStd_ConstraintTools::ComputeEqualRadius" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:1968
+"TPrsStd_ConstraintTools::ComputeFix" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:2181
+"TPrsStd_ConstraintTools::ComputeMaxRadius" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:1679
+"TPrsStd_ConstraintTools::ComputeMidPoint" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:789
+"TPrsStd_ConstraintTools::ComputeMinRadius" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:1569
+"TPrsStd_ConstraintTools::ComputeOffset" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:2269
+"TPrsStd_ConstraintTools::ComputeParallel" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:606
+"TPrsStd_ConstraintTools::ComputePerpendicular" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:512
+"TPrsStd_ConstraintTools::ComputePlacement" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:2480
+"TPrsStd_ConstraintTools::ComputeRadius" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:1460
+"TPrsStd_ConstraintTools::ComputeRound" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:2755
+"TPrsStd_ConstraintTools::ComputeSymmetry" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:696
+"TPrsStd_ConstraintTools::ComputeTangent" = ["anAIS"]   # TPrsStd_ConstraintTools.cxx:884
+"XCAFDoc_ShapeTool::FindSHUO" = ["theSHUOAttr"]   # XCAFDoc_ShapeTool.cxx:1981
+"IFSelect_TransformStandard::ApplyModifiers" = ["newmod"]   # IFSelect_TransformStandard.cxx:231
+"Interface_CheckTool::FillCheck" = ["ach"]   # Interface_CheckTool.cxx:111
+"Interface_MSG::NDate" = ["yy", "mm", "dd", "hh", "mn", "ss"]   # Interface_MSG.cxx:545, Interface_MSG.cxx:549
+"XSAlgo_AlgoContainer::ProcessShape(theShape, thePrec, theMaxTol, thePrscfile, thePseq, theInfo, theProgress, theNonManifold, theDetailingLevel)" = ["theInfo"]   # XSAlgo_AlgoContainer.cxx:63
+"XSControl_FuncShape::MoreShapes" = ["list"]   # XSControl_FuncShape.cxx:1186
+"XSControl_Utils::DateValues" = ["yy", "mm", "dd", "hh", "mn", "ss"]   # XSControl_Utils.cxx:238
+"XmlMDF::FromTo" = ["aTarget"]   # XmlMDF.cxx:150
+"OSD_Protection::Add" = ["aProt"]   # OSD_Protection.cxx:667
+"OSD_Protection::Sub" = ["aProt"]   # OSD_Protection.cxx:672
+"Standard_Dump::InitValue" = ["theStreamPos"]   # Standard_Dump.cxx:225
+"Standard_Dump::ProcessFieldName" = ["theStreamPos"]   # Standard_Dump.cxx:150
+"Standard_Dump::ProcessStreamName" = ["theStreamPos"]   # Standard_Dump.cxx:115
 
 # Classes never bound (internal helpers that happen to be public in a header).
 [skip]

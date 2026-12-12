@@ -11,7 +11,12 @@
 **New features:**
 
 - A sixth wheel, for WebAssembly: `nanocct-<version>-cp312-abi3-pyemscripten_2026_0_wasm32.whl` (PEP 776, PEP 783), built for Pyodide 314.0.8 (CPython 3.14). OCCT's visualization is built for GLES2 there (WebGL 2): the `OpenGl` package comes from `TKOpenGles` and is imported as `nanocct.OpenGl` as everywhere else. `make PLATFORM=wasm` builds it (docs/Build.md); contributed by jdegenstein ([#4](https://github.com/build123d/nanocct/pull/4))
-- The CI makes its wheels downloadable before a release: every "Build wheels" run uploads each platform's tested wheel as an artifact of the run, kept 7 days
+- Every "Build wheels" run uploads each platform's tested wheel as an artifact of the run, kept 7 days
+
+**Fixes:**
+
+- **Breaking:** out-parameters that OCCT also reads are in/out: the argument is taken again, and the value OCCT leaves in it is still returned. Bound as pure outputs, OCCT got 0, `False` or a null handle in their place. This affects 502 parameters of 346 overloads, in 330 members of 84 packages. Each member's signature before and after is in [BREAKING-CHANGES-8.0.2.2.md](https://github.com/build123d/nanocct/blob/main/BREAKING-CHANGES-8.0.2.2.md). A tolerance or parameter the call adjusts now goes in: `GeomProjLib.Curve2d_s(C, First, Last, S, Tolerance)` projects with the given tolerance ([#3](https://github.com/build123d/nanocct/issues/3)). So do a check object the call adds its messages to (`Interface_Check` in the IGES and STEP checks and readers, which dereferenced a null handle before) and an object to update or `None` to create one (`TPrsStd_Driver.Update(label, ais)`, `TDocStd_Application.Open(stream, doc)`, `PCDM_ReadWriter.FileFormat_s(stream, data)`). The same holds for state carried between calls and the min/max arrays of `HLRAlgo.UpdateMinMax_s`. The argument is required, as in C++, so these calls change. Each member was checked in OCCT's source (R-INOUT). A virtual takes the same in/out parameters in every class that overrides it (`Geom_Surface.TransformParameters(U, V, T)`)
+- `make PLATFORM=wasm` starts Pyodide with emsdk's own node, not the first node on `PATH`. A newer node rejects `--experimental-wasm-stack-switching` ("node: bad option", Node 26), which stopped the WebAssembly stubs and tests
 
 ## v8.0.2.1 (2026-11-30)
 

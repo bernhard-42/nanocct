@@ -155,10 +155,12 @@ def test_mesh_proximity_through_the_bvh_chain():
 
 
 def test_collision_suffixes_and_undefined_members():
-    # R-COLLISION: three FindAPointInTheFace overloads that differ only in their double& out-parameters
+    # R-COLLISION: FindAPointInTheFace(F, P) and FindAPointInTheFace(F, P, u, v) differ only in the double& out-parameters u, v;
+    # the overloads with Param take it in (R-INOUT: read, never written) and are told apart by their arguments
     names = [n for n in dir(BRepClass3d.BRepClass3d_SolidExplorer) if n.startswith("FindAPointInTheFace")]
-    assert names == ["FindAPointInTheFace_s", "FindAPointInTheFace_s__float", "FindAPointInTheFace_s__float__float",
-                     "FindAPointInTheFace_s__float__float__float"]
+    assert names == ["FindAPointInTheFace_s", "FindAPointInTheFace_s__float__float"]
+    assert BRepClass3d.BRepClass3d_SolidExplorer.FindAPointInTheFace_s__float__float.__doc__.startswith(
+        "FindAPointInTheFace_s__float__float(F: nanocct.TopoDS.TopoDS_Face, P: nanocct.gp.gp_Pnt) -> tuple[bool, float, float]")
     # R-OUT-HANDLE + R-COLLISION: GetUKnots(UMin, UMax, handle<HArray1<double>>&) next to GetUKnots(UMin, UMax, Array1&)
     doc = BRepGProp.BRepGProp_Face.GetUKnots__NCollection_HArray1__double.__doc__
     assert doc.startswith("GetUKnots__NCollection_HArray1__double(self, theUMin: float, theUMax: float) -> "

@@ -43,7 +43,21 @@ _PRIMITIVE_SPELLINGS = {"double", "float", "int", "bool", "char", "long", "short
                         "char16_t", "char32_t", "wchar_t", "Standard_Real", "Standard_Integer", "Standard_Boolean", "Standard_ShortReal",
                         "Standard_Character", "Standard_Byte", "Standard_Size", "Standard_ExtCharacter", "Standard_Utf8Char"}
 _OVERRIDES = tomllib.loads((Path(__file__).parent / "overrides.toml").read_text())
-_INOUT = set(_OVERRIDES.get("inout", []))
+# R-INOUT: overrides.toml [inout], key -> the parameters that are in/out. A key is a glob pattern on the qualified name,
+# optionally followed by every parameter name of one overload in parentheses, which selects that overload
+# ("BOPTools_AlgoTools2D::MakePCurveOnFace(aF, C3D, aT1, aT2, aC, aToler, theContext)": its 5-parameter twin writes aToler
+# without reading it). Parsed once into (pattern, overload's parameter names or None, in/out parameter names).
+def _parse_inout(table: dict) -> list[tuple[str, tuple[str, ...] | None, tuple[str, ...]]]:
+    entries: list[tuple[str, tuple[str, ...] | None, tuple[str, ...]]] = []
+    for key, names in table.items():
+        m = re.fullmatch(r"([^()\s]+)(?:\((.*)\))?", key.strip())
+        if m is None or not isinstance(names, list) or len(names) == 0:
+            raise ValueError(f"overrides.toml [inout]: {key!r} = {names!r} is not 'pattern' or 'pattern(params)' = [in/out params]")
+        entries.append((m.group(1), None if m.group(2) is None else tuple(s.strip() for s in m.group(2).split(",")), tuple(names)))
+    return entries
+
+
+_INOUT = _parse_inout(_OVERRIDES.get("inout", {}))
 _SKIP_CLASSES = set(_OVERRIDES.get("skip", {}).get("classes", []))
 _SKIP_HEADERS = set(_OVERRIDES.get("skip", {}).get("headers", []))
 _INCLUDE_DIR: Path | None = None       # the OCCT include directory of the current parse (R-PTR-INCOMPLETE: is there a header for a forward-declared class?)
@@ -1010,11 +1024,14 @@ def _params(cursor: cindex.Cursor, qualified: str = "", scope: str = "", members
             allow_streams: bool = True) -> tuple[list[Param], str | None]:
     """allow_streams: False for constructors (an object may keep the stream reference beyond the call)."""
     params: list[Param] = []
-    # R-INOUT: an out-parameter of a member listed in overrides.toml [inout] stays an input and is still returned.
-    # The [inout] entries are glob patterns on the qualified name: "gp_Trsf::Transforms" exactly,
-    # "*::InitFromJson" for every class, "DE*_Provider::Read" for every DataExchange provider (each one repeats the
-    # same personizeWS(theWS) body, and forgetting one only shows up as four overload collisions in its report)
-    inout = any(fnmatch(qualified, pattern) for pattern in _INOUT)
+    # R-INOUT: an out-parameter overrides.toml [inout] lists for this member (or for the root of its virtual family) stays an
+    # input and is still returned (_inout_params); looked up at the first out-parameter, most members have none
+    inout_found: list[set[int]] = []
+
+    def inout(i: int) -> bool:
+        if len(inout_found) == 0:
+            inout_found.append(_inout_params(cursor, qualified))
+        return i in inout_found[0]
     binary = qualified in _BINARY_MEMBERS                         # R-STREAM-OUT, R-STREAM-IN: a document stream in a text package
     # R-BYTES: a `const uint8_t*` parameter immediately followed by its length is one `bytes` parameter.
     # Listed rather than inferred, because "the next integer is the length" is a convention and not a type:
@@ -1088,8 +1105,8 @@ def _params(cursor: cindex.Cursor, qualified: str = "", scope: str = "", members
                 elem, n, const = arr           # R-FIXED-ARRAY: const -> a sequence of N in; non-const -> N values returned
                 elem_t = p.type.get_canonical().get_pointee().get_canonical().element_type if p.type.get_canonical().kind == TK.LVALUEREFERENCE else p.type.get_canonical().element_type
                 _note_instance(elem_t)
-                params.append(Param(name=name, type=elem, default=None, is_out=not const, array_len=n, class_name=_class_behind(elem_t),
-                                    out_py="list" if not const else ""))
+                params.append(Param(name=name, type=elem, default=None, is_out=not const, is_inout=not const and inout(i), array_len=n,
+                                    class_name=_class_behind(elem_t), out_py="list" if not const else ""))
                 continue
         if i in bytes_role:                    # R-BYTES
             params.append(Param(name=name, type=_type_spelling(p.type), default=None, is_out=False,
@@ -1120,7 +1137,7 @@ def _params(cursor: cindex.Cursor, qualified: str = "", scope: str = "", members
         canon = p.type.get_canonical()
         ptr_none = not cstr_none and canon.kind == TK.POINTER and (
             default in ("NULL", "nullptr", "0") or (default is None and canon.get_pointee().get_canonical().kind == TK.RECORD))
-        params.append(Param(name=name, type=_type_spelling(p.type), default="nullptr" if cstr_none else default, is_out=is_out, is_inout=is_out and inout,
+        params.append(Param(name=name, type=_type_spelling(p.type), default="nullptr" if cstr_none else default, is_out=is_out, is_inout=is_out and inout(i),
                             class_name=_class_behind(p.type), stream=stream, stream_wrapper=wrapper, is_handle=_is_handle(p.type),
                             out_py=_out_py_type(p.type) if is_out else "", cstr_none=cstr_none, ptr_none=ptr_none,
                             instance_key=_binder_key(p.type), std_elements=_std_elements(p.type), mi_ref=_mi_ref(p.type),
@@ -1128,6 +1145,9 @@ def _params(cursor: cindex.Cursor, qualified: str = "", scope: str = "", members
                             is_enum=_is_enum(p.type), guarded=_mutable_container(p.type),
                             container=canon.kind in (TK.LVALUEREFERENCE, TK.RVALUEREFERENCE, TK.POINTER) and _container_kind(p.type) != ""))
         _note_dependent_key(params[-1], "instance_key", p.type)
+    not_out = [params[i].name for i in (inout_found[0] if len(inout_found) > 0 else ()) if not params[i].is_out]
+    if len(not_out) > 0:
+        raise ValueError(f"overrides.toml [inout]: {qualified}: {', '.join(not_out)} is no out-parameter (R-OUT, R-FIXED-ARRAY)")
     if cursor.type.kind == TK.FUNCTIONPROTO and cursor.type.is_function_variadic():
         return params, "variadic"
     return params, None
@@ -2347,6 +2367,79 @@ def _decide_cycles() -> None:
                              f"-> kept by the Python object, not by nanocct::Kept<T> (R-KEPT)")
 
 
+def _class_and_bases(cls: cindex.Cursor, template: bool) -> list[tuple[cindex.Cursor, bool]]:
+    """The class's definition, then those of its bases, transitively and depth first, each base once, each with whether its
+    members are a class template's (defined in the headers). An implicit instantiation has no children of its own: its
+    template's definition stands in. Shared by R-KEPT (_kept_facts) and R-INOUT (_overridden)."""
+    found: list[tuple[cindex.Cursor, bool]] = []
+    seen: set[str] = set()
+
+    def visit(cur: cindex.Cursor, tmpl_members: bool) -> None:
+        kids = list(cur.get_children())
+        if len(kids) == 0 and cur.kind != K.NO_DECL_FOUND:          # an implicit instantiation: the template's definition
+            tmpl = cindex.conf.lib.clang_getSpecializedCursorTemplate(cur)
+            tdef = None if tmpl is None or tmpl.kind == K.NO_DECL_FOUND else tmpl.get_definition()
+            if tdef is not None:
+                visit(tdef, True)
+            return
+        found.append((cur, tmpl_members))
+        for ch in kids:
+            if ch.kind == K.CXX_BASE_SPECIFIER and not _is_dependent(ch.type):
+                d = ch.type.get_canonical().get_declaration()
+                dd = None if d.kind == K.NO_DECL_FOUND else d.get_definition()
+                if dd is not None and (dd.get_usr() or dd.spelling) not in seen:
+                    seen.add(dd.get_usr() or dd.spelling)
+                    visit(dd, tmpl_members)
+
+    visit(cls, template)
+    return found
+
+
+def _virtual_key(method: cindex.Cursor) -> tuple[str, tuple[str, ...], bool]:
+    """A virtual's identity across a class hierarchy: name, canonical parameter types, constness (an override has all three)."""
+    return method.spelling, tuple(_canonical_args(a.type) for a in method.get_arguments()), method.is_const_method()
+
+
+def _overridden(method: cindex.Cursor) -> list[cindex.Cursor]:
+    """R-INOUT: the virtual methods of the bases that `method` overrides, transitively (this libclang binding has no
+    clang_getOverriddenCursors)."""
+    if method.kind != K.CXX_METHOD or not method.is_virtual_method():
+        return []
+    key = _virtual_key(method)
+    return [ch for cls, _ in _class_and_bases(method.semantic_parent, False)[1:] for ch in cls.get_children()
+            if ch.kind == K.CXX_METHOD and ch.is_virtual_method() and _virtual_key(ch) == key]
+
+
+def _inout_params(cursor: cindex.Cursor, qualified: str) -> set[int]:
+    """R-INOUT: the positions of the parameters overrides.toml [inout] makes in/out for this member. An entry names a member
+    by its qualified name -- for a virtual, the root of its family: every override takes the parameters the root's entry
+    lists (by position, an override may rename them), so the virtual has one Python signature whichever class binds it.
+    An entry on an override whose root has none is an error, as is a listed name the member does not have. An overload
+    that has none of an entry's names is not that entry's (GeomProjLib::Curve2d without a Tolerance)."""
+    def hits(cur: cindex.Cursor, q: str) -> list[int]:
+        # an unnamed parameter by the name _params gives it (IntImpParGen_Tool.hxx: NormalizeOnDomain(double&, const IntRes2d_Domain&))
+        names = [a.spelling if a.spelling != "" else f"arg{i}" for i, a in enumerate(cur.get_arguments())]
+        found: list[int] = []
+        for pattern, overload, inout in _INOUT:
+            if not fnmatch(q, pattern) or (overload is not None and overload != tuple(names)):
+                continue
+            missing = [n for n in inout if n not in names]
+            if overload is None and len(missing) == len(inout):
+                continue
+            if len(missing) > 0:
+                raise ValueError(f"overrides.toml [inout] {pattern}: {q}({', '.join(names)}) has no parameter {', '.join(missing)}")
+            found += [names.index(n) for n in inout]
+        return found
+    own = hits(cursor, qualified)
+    bases = _overridden(cursor)
+    inherited = [i for b in bases if len(_overridden(b)) == 0
+                 for i in hits(b, f"{_qualified_template(b.semantic_parent)}::{b.spelling}")]
+    if len(own) > 0 and len(bases) > 0 and len(inherited) == 0:
+        roots = [f"{_qualified_template(b.semantic_parent)}::{b.spelling}" for b in bases if len(_overridden(b)) == 0]
+        raise ValueError(f"overrides.toml [inout]: {qualified} overrides {', '.join(roots)}: the entry names the root of the family")
+    return set(own) | set(inherited)
+
+
 def _kept_facts(cursor: cindex.Cursor, c: Class) -> tuple[str, list[str]]:
     """R-KEPT: why nanocct::Kept<T> cannot derive from the class ("" if it can), and the linker symbols its own vtable
     needs: the final overrider of every virtual function of the class and its bases that the headers do not define (a
@@ -2360,29 +2453,10 @@ def _kept_facts(cursor: cindex.Cursor, c: Class) -> tuple[str, list[str]]:
     if any(a.startswith(_MI_COLLECTIONS) for a in (c.name, *_class_ancestors(cursor.type))):
         return "a multiple-inheritance H-collection (its Transient base is not at offset 0)", []
     finals: dict[tuple[str, tuple[str, ...], bool], cindex.Cursor | None] = {}
-    seen: set[str] = set()
-
-    def visit(cls: cindex.Cursor, template: bool) -> None:
-        kids = list(cls.get_children())
-        if len(kids) == 0 and cls.kind != K.NO_DECL_FOUND:          # an implicit instantiation: the template's definition
-            tmpl = cindex.conf.lib.clang_getSpecializedCursorTemplate(cls)
-            tdef = None if tmpl is None or tmpl.kind == K.NO_DECL_FOUND else tmpl.get_definition()
-            if tdef is not None:
-                visit(tdef, True)
-            return
-        for ch in kids:
+    for cls, template in _class_and_bases(cursor, "<" in c.name or _SUBST.active):
+        for ch in cls.get_children():
             if ch.kind == K.CXX_METHOD and ch.is_virtual_method():
-                sig = (ch.spelling, tuple(_canonical_args(a.type) for a in ch.get_arguments()), ch.is_const_method())
-                finals.setdefault(sig, None if template else ch)   # a template's member is defined in the header
-        for ch in kids:
-            if ch.kind == K.CXX_BASE_SPECIFIER and not _is_dependent(ch.type):
-                d = ch.type.get_canonical().get_declaration()
-                dd = None if d.kind == K.NO_DECL_FOUND else d.get_definition()
-                if dd is not None and (dd.get_usr() or dd.spelling) not in seen:
-                    seen.add(dd.get_usr() or dd.spelling)
-                    visit(dd, template)
-
-    visit(cursor, "<" in c.name or _SUBST.active)
+                finals.setdefault(_virtual_key(ch), None if template else ch)   # a template's member is defined in the header
     delete = finals.get(("Delete", (), True))
     if delete is not None and any(ch.kind == K.CXX_FINAL_ATTR for ch in delete.get_children()):
         return "Delete() is final", []

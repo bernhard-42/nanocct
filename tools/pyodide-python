@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 : "${PYODIDE_PYTHON_EXEC:?PYODIDE_PYTHON_EXEC must point to a pyodide venv python}"
-exec node --experimental-wasm-stack-switching "$(dirname "$0")/pyodide_exec.mjs" "$@"
+# emsdk's own node (EMSDK_NODE, exported by emsdk_env.sh, which deps/wasm-env.sh sources), not the first node on PATH: a
+# newer one rejects --experimental-wasm-stack-switching ("node: bad option", Node 26)
+: "${EMSDK_NODE:?EMSDK_NODE is not set: source deps/wasm-env.sh first}"
+exec "$EMSDK_NODE" --experimental-wasm-stack-switching "$(dirname "$0")/pyodide_exec.mjs" "$@"

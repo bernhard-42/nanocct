@@ -1115,13 +1115,13 @@ template <class T> T Rules_Value::Half(const T theV) const { return theV / 2; }
 """
 
 
-def _parse_rules(tmp: Path) -> parse.PackageIR:
+def _parse_rules(tmp: Path, header: str = HEADER) -> parse.PackageIR:
     """parse_package on a synthetic package 'Rules' (one header) placed in a private include directory."""
     parse.configure_libclang()
     real = load_tree(OCCT_SRC, OCCT)
     inc = tmp / "include" / "opencascade"
     inc.mkdir(parents=True)
-    (inc / "Rules.hxx").write_text(HEADER)
+    (inc / "Rules.hxx").write_text(header)
     (inc / "Rules.lxx").write_text(LXX)
     (inc / "Rules_Fwd.hxx").write_text("class Rules_Fwd { public: int A = 1; };\n")     # exists, not included by Rules.hxx (R-PTR-INCOMPLETE)
     fake = OcctTree(src=real.src, install=inc.parents[1])
@@ -1188,10 +1188,73 @@ def test_ir_out_parameters(rules_ir):
 
 
 def test_ir_inout_from_override(monkeypatch, tmp_path_factory):
-    monkeypatch.setattr(parse, "_INOUT", {"Rules_Value::Transforms"})
+    monkeypatch.setattr(parse, "_INOUT", parse._parse_inout({"Rules_Value::Transforms": ["theX"]}))
     ir = _parse_rules(tmp_path_factory.mktemp("occt2"))
     tr = _method(ir, "Rules_Value", "Transforms")
     assert (tr.params[0].is_out, tr.params[0].is_inout) == (True, True)
+
+
+INOUT_HEADER = """
+#include <Standard_Transient.hxx>
+//! A virtual family: the root reads neither, the override reads V and renames both.
+class Rules_InOutBase
+{
+public:
+  virtual ~Rules_InOutBase() {}
+  virtual void Adjust(double& theU, double& theV) const { (void)theU; (void)theV; }
+};
+class Rules_InOutDerived : public Rules_InOutBase
+{
+public:
+  void Adjust(double& U, double& V) const override { V += 1.0; (void)U; }
+};
+class Rules_InOutTool
+{
+public:
+  static void Pick(const double theA, double& theTol) { theTol = theA; }                             // writes only
+  static void Pick(const double theA, const double theB, double& theTol) { theTol += theA + theB; }  // reads
+  static void Box(double theMin[3]) { theMin[0] += 1.0; }                                              // R-FIXED-ARRAY, read
+  static void Several(double& theIn, double& theOut) { theOut = theIn; }
+};
+"""
+
+
+def test_ir_inout_per_parameter_overload_family_and_array(monkeypatch, tmp_path_factory):
+    """R-INOUT: [inout] names the in/out parameters; an entry with the overload's parameter names selects that overload; an
+    entry on the root of a virtual family applies to every override by position (renamed parameters too); a non-const fixed
+    array can be in/out (R-FIXED-ARRAY): taken as a sequence, copied into the C array the call changes, returned from it."""
+    monkeypatch.setattr(parse, "_INOUT", parse._parse_inout({
+        "Rules_InOutBase::Adjust": ["theU", "theV"],
+        "Rules_InOutTool::Pick(theA, theB, theTol)": ["theTol"],
+        "Rules_InOutTool::Box": ["theMin"],
+        "Rules_InOutTool::Several": ["theIn"]}))
+    ir = _parse_rules(tmp_path_factory.mktemp("occt_inout"), INOUT_HEADER)
+    flags = lambda m: [(p.name, p.is_out, p.is_inout) for p in m.params]   # noqa: E731
+    assert flags(_method(ir, "Rules_InOutBase", "Adjust")) == [("theU", True, True), ("theV", True, True)]
+    assert flags(_method(ir, "Rules_InOutDerived", "Adjust")) == [("U", True, True), ("V", True, True)]
+    assert flags(_method(ir, "Rules_InOutTool", "Pick", 2))[1] == ("theTol", True, False)
+    assert flags(_method(ir, "Rules_InOutTool", "Pick", 3))[2] == ("theTol", True, True)
+    assert flags(_method(ir, "Rules_InOutTool", "Several")) == [("theIn", True, True), ("theOut", True, False)]
+    box = _method(ir, "Rules_InOutTool", "Box")
+    assert (box.params[0].array_len, box.params[0].is_out, box.params[0].is_inout) == (3, True, True)
+    em = Emitter(ir, OCCT_INC, {"Standard_Transient": "Standard"}, {"Standard": "TKernel", "Rules": "TKRules"}, {},
+                 ["TKernel", "TKRules"], {})
+    line = next(line for line in em.emit().splitlines() if '.def_static("Box"' in line or '"Box_s"' in line)
+    assert "const std::array<double, 3> &theMin" in line
+    assert "double theMin_arr[3]; std::copy(theMin.begin(), theMin.end(), theMin_arr);" in line
+    assert "Rules_InOutTool::Box(theMin_arr);" in line
+    assert "std::copy(std::begin(theMin_arr), std::end(theMin_arr), theMin_out.begin()); return theMin_out;" in line
+
+
+@pytest.mark.parametrize("table, message", [
+    ({"Rules_InOutDerived::Adjust": ["V"]}, "the entry names the root of the family"),   # an override, root unlisted
+    ({"Rules_InOutTool::Several": ["theIn", "theNone"]}, "has no parameter theNone"),
+    ({"Rules_InOutTool::Pick(theA, theB, theTol)": ["theA"]}, "theA is no out-parameter"),
+])
+def test_ir_inout_entry_errors(monkeypatch, tmp_path_factory, table, message):
+    monkeypatch.setattr(parse, "_INOUT", parse._parse_inout(table))
+    with pytest.raises(ValueError, match=message):
+        _parse_rules(tmp_path_factory.mktemp("occt_inout_err"), INOUT_HEADER)
 
 
 def test_ir_and_emitter_bytes_buffer_from_override(monkeypatch, tmp_path_factory):
@@ -2617,13 +2680,18 @@ def test_every_member_override_names_an_occt_member():
     for module in ("FoundationClasses", "ModelingData", "ModelingAlgorithms", "Visualization", "ApplicationFramework",
                    "DataExchange"):
         for header in (OCCT_SRC / "src" / module).rglob("*.hxx"):
-            for name in set(re.findall(r"(~?\w+)\s*\(", header.read_text(errors="replace"))):
-                declared.add(f"{header.stem}::{name}")
+            text = header.read_text(errors="replace")
+            # a member of the header's class, or of a namespace, class or struct it declares (LProp_SurfaceUtils in
+            # GeomLProp_SurfaceUtils.hxx, MathUtils::Domain2D): an entry is compared by its last two components
+            scopes = {header.stem} | set(re.findall(r"\b(?:namespace|class|struct)\s+(?:Standard_EXPORT\s+)?(\w+)", text))
+            for name in set(re.findall(r"(~?\w+)\s*\(", text)):
+                declared.update(f"{scope}::{name}" for scope in scopes)
                 free.add(name)
     assert len(declared) > 10000
     o = parse._OVERRIDES
+    inout = ["::".join(e.split("(")[0].split("::")[-2:]) for e in o["inout"]]   # the pattern, without an overload's parameter names
     unmatched = (
-        [f"inout: {e}" for e in o["inout"]
+        [f"inout: {e}" for e in inout
          if not any(fnmatch(d, e) for d in (declared if "::" in e else free))]
         + [f"binary_members: {e}" for e in o["stream"]["binary_members"] if e not in declared]
         + [f"array: {e}" for e in o["array"]["members"] if e not in declared]

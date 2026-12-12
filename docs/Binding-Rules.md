@@ -653,8 +653,12 @@ How arguments go in and results come out (the user-facing summary is 3.2).
 
 - **Rule**
 
-    - Listed in `overrides.toml [inout]`.
-    - Not derivable from syntax.
+    - Listed in `overrides.toml [inout]`, by parameter: `"GeomProjLib::Curve2d" = ["Tolerance"]`; the overload is selected by all its parameter names where another overload has the same name and only writes it.
+    - Not derivable from syntax: each entry was checked against the `.cxx` body (the value is read, or a handle's object is used, before the parameter is assigned).
+    - A virtual has one signature: the entry names the root of the family, and every override takes the same parameters in/out.
+    - In an in/out method, an out-parameter that some path leaves unwritten is in/out too (its incoming value can come back); one every path writes stays a pure output.
+    - A non-const fixed array (R-FIXED-ARRAY) can be in/out: taken as a sequence of N, returned as a list of N.
+    - No default: the parameter is required, as in C++.
 
 - **Python**
 
@@ -678,6 +682,27 @@ How arguments go in and results come out (the user-facing summary is 3.2).
     point = gp_Pnt()
     ok, position = point.InitFromJson(io.StringIO(gp_Pnt(1, 2, 3).DumpJson()), 1)   # read from position 1 on
     assert ok and position > 1 and point.Coord__float__float__float() == (1.0, 2.0, 3.0)
+
+    # a virtual family: [inout] names Geom_Surface::TransformParameters(U, V, T), every surface takes U and V
+    from nanocct.Geom import Geom_CylindricalSurface, Geom_Plane
+    from nanocct.gp import gp_Ax3
+    scale = gp_Trsf()
+    scale.SetScale(gp_Pnt(), 2.0)
+    assert Geom_Plane(gp_Ax3()).TransformParameters(0.5, 1.5, scale) == (1.0, 3.0)
+    assert Geom_CylindricalSurface(gp_Ax3(), 3.0).TransformParameters(0.5, 1.5, scale) == (0.5, 3.0)   # U kept
+
+    # the tolerance a projection approximates with goes in, the one it reached comes back (issue #3)
+    from nanocct.Geom import Geom_Circle
+    from nanocct.GeomProjLib import GeomProjLib
+    from nanocct.gp import gp_Ax2
+    arc = Geom_Circle(gp_Ax2(), 5.0)
+    projected, reached = GeomProjLib.Curve2d_s(arc, 0.0, 1.0, Geom_CylindricalSurface(gp_Ax3(), 20.0), 1e-2)
+    assert projected is not None and reached <= 1e-2
+
+    # a fixed array in and out (R-FIXED-ARRAY): HLRAlgo::UpdateMinMax(x, y, z, double Min[16], double Max[16])
+    from nanocct.HLRAlgo import HLRAlgo
+    low, high = HLRAlgo.UpdateMinMax_s(5.0, -3.0, 7.0, [-100.0] * 16, [100.0] * 16)
+    assert (len(low), low[14], high[15]) == (16, -100.0, 100.0)   # the bounds given are kept: they already enclose z
     ```
 ### R-REF-CLASS
 
@@ -1029,7 +1054,7 @@ How arguments go in and results come out (the user-facing summary is 3.2).
 - **Rule**
 
     - The caster hands the callee a *temporary* handle, so a handle assigned by the callee would be lost silently.
-    - Methods that read the handle first are in/out via `overrides.toml [inout]` (`GeomLib::ExtendCurveToPoint(Curve, …)` keeps `Curve` and returns the extended curve; 14 entries, each checked against the `.cxx`).
+    - Methods that read the handle first are in/out via `overrides.toml [inout]` (R-INOUT): `GeomLib::ExtendCurveToPoint(Curve, …)` keeps `Curve` and returns the extended curve; a method that uses the handle's object (an `Interface_Check` it adds messages to) takes that object.
     - Overloads that differ only in the out-handle type are told apart by the R-COLLISION suffix (`GeomTools.Read_s__Geom_Curve`, `Read_s__Geom2d_Curve`, `Read_s__Geom_Surface`).
 
 - **Python**

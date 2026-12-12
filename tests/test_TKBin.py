@@ -42,7 +42,7 @@ def test_document_with_a_shape_round_trips_through_bytes(app):
     doc = _document(app)
     status, data = app.SaveAs(doc)
     assert status == PCDM.PCDM_SS_OK and data.startswith(b"BINFILE") and len(data) > 3000
-    status, again = app.Open(io.BytesIO(data))
+    status, again = app.Open(io.BytesIO(data), None)
     assert status == PCDM.PCDM_RS_OK
     label = again.Main().FindChild(1)
     found, named = label.FindAttribute(TNaming.TNaming_NamedShape.GetID_s())

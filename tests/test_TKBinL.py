@@ -38,14 +38,14 @@ def test_save_to_bytes_and_reload(app):
     doc = _document(app)
     status, data = app.SaveAs(doc)                       # SaveAs(doc, ostream&) -> (status, bytes)
     assert status == PCDM.PCDM_SS_OK and isinstance(data, bytes) and data.startswith(b"BINFILE")
-    status, again = app.Open(io.BytesIO(data))           # Open(istream&, handle<TDocStd_Document>&) -> (status, doc)
+    status, again = app.Open(io.BytesIO(data), None)     # Open(istream&, handle<TDocStd_Document>& theDoc) -> (status, doc), theDoc in/out (R-INOUT)
     assert status == PCDM.PCDM_RS_OK and type(again) is TDocStd.TDocStd_Document
     label = again.Main().FindChild(1, False)
     assert label.FindAttribute(TDataStd.TDataStd_Name.GetID_s())[1].Get().ToExtString() == "part"
     assert label.FindAttribute(TDataStd.TDataStd_Integer.GetID_s())[1].Get() == 42
     assert label.FindAttribute(TDataStd.TDataStd_Real.GetID_s())[1].Get() == 2.5
     with pytest.raises(TypeError):                       # a text file-like is not a binary stream
-        app.Open(io.StringIO(data.decode("latin-1")))
+        app.Open(io.StringIO(data.decode("latin-1")), None)
 
 
 def test_save_to_file_matches_the_bytes(app, tmp_path):

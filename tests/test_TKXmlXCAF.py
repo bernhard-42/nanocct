@@ -80,7 +80,7 @@ def test_a_product_structure_round_trips_through_xml_bytes(application):
     assert status == PCDM_SS_OK
     assert data.startswith(b'<?xml version="1.0" ')                # bytes whatever the format (3.2), XML included
 
-    read_status, reloaded = application.Open(io.BytesIO(data))
+    read_status, reloaded = application.Open(io.BytesIO(data), None)
     assert read_status == PCDM_RS_OK
     shapes = XCAFDoc_DocumentTool.ShapeTool_s(reloaded.Main())
     colors = XCAFDoc_DocumentTool.ColorTool_s(reloaded.Main())
@@ -132,7 +132,7 @@ def test_the_file_form_is_the_same_bytes_and_needs_the_xml_extension(tmp_path, a
 
 def test_the_format_is_detected_from_the_bytes(application):
     _, data = application.SaveAs(_assembly_document(application))
-    fmt, _storage = PCDM_ReadWriter.FileFormat_s(io.BytesIO(data))
+    fmt, _storage = PCDM_ReadWriter.FileFormat_s(io.BytesIO(data), None)
     assert fmt.ToExtString() == "XmlXCAF"
 
 
